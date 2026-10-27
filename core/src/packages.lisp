@@ -7,6 +7,7 @@
 	   #:install #:install-element #:install-into-package
 	   #:known-languages
 	   #:language #:language-name #:load #:lookup-concept
+	   #:path #:make-path #:path-p #:path-name #:path-parent
 	   #:migrate
 	   #:read-form
 	   #:set-feature #:source-file #:source-information #:source-position-tracking-input-stream

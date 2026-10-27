@@ -49,15 +49,22 @@
   ((name :initarg :name :accessor name-of :feature-name "name" :kind :attribute :type string))
   (:metaclass concept))
 
-(defstruct name key context)
+(defstruct path
+  (name "" :type string)
+  (parent nil :type (or null path)))
+
+(defun path-components (path)
+  (if (path-parent path)
+      (append (path-components (path-parent path)) (list (path-name path)))
+      (list (path-name path))))
 
 (defgeneric qualified-name-of (form))
 
 (defmethod qualified-name-of ((n named))
   (let* ((container (form-container n))
 	 (container-form (when container (container-form container)))
-	 (context (when container-form (ignore-errors (qualified-name container-form)))))
-    (make-name :context context :key (name-of n))))
+	 (parent (when container-form (ignore-errors (qualified-name-of container-form)))))
+    (make-path :parent parent :name (name-of n))))
 
 (defclass concept-definition (named)
   ((features :reader features :initarg :features :initform (list) :kind :containment :multiplicity (0) :feature-name "features")
@@ -141,6 +148,8 @@
 (defun lookup-concept (name &optional (language *language*))
   (when (stringp name)
     (setf name (list name)))
+  (when (path-p name)
+    (setf name (path-components name)))
   (if name
       (let ((language
 	     (if (cadr name)
@@ -175,12 +184,19 @@
   (name-of f))
 
 (defconcept ref ()
-  ((key :initarg :key :accessor ref-key :kind :attribute)
+  ((path :initarg :path :accessor ref-path :initform nil :feature-name "path" :kind :attribute :type (or null path))
    (target :initarg :target :accessor ref-target :initform nil :kind :internal))
   (:language *treep*))
 
-(defun ref (&key key target)
-  (make-instance 'ref :key key :target target))
+(defun check-ref-path (reference)
+  (unless (or (null (ref-path reference)) (path-p (ref-path reference)))
+    (error "A reference path must be a path: ~S" (ref-path reference))))
+
+(defmethod initialize-instance :after ((reference ref) &key)
+  (check-ref-path reference))
+
+(defun ref (&key path target)
+  (make-instance 'ref :path path :target target))
 
 (defun resolve-ref (ref resolve-function)
   (let ((target (ref-target ref)))
@@ -268,12 +284,12 @@
 		   (ensure-concept-implementation
 		    (resolve-ref s (lambda (ref)
 				     (or
-				      (lookup-concept (ref-key ref)
+				      (lookup-concept (ref-path ref)
 						      (or (concept-language concept)
 							  (error "Cannot resolve superconcept ~S for ~S because the derived concept has no language"
-								 (ref-key ref)
+								 (ref-path ref)
 								 concept)))
-				      (error "Unknown concept ~S" (ref-key ref)))))))
+				      (error "Unknown concept ~S" (ref-path ref)))))))
 		 (concept-superconcepts concept))))
     (make-instance 'concept
 		 :name (make-symbol (concept-name concept))
@@ -366,3 +382,6 @@
 
 (add-concept 'concept-definition *treep*)
 (add-concept 'language *treep*)
+
+(setf (slot-value (concept-definition (find-class 'ref)) 'features)
+      (list (make-instance 'attribute :name "path")))

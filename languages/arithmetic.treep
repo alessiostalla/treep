@@ -2,7 +2,7 @@
 
 (concept name:operation features:[(attribute name:"operands" multiplicity:(multiplicity))])
 
-(concept name:"addition" superconcepts:[{operation}])
-(concept name:"subtraction" superconcepts:[{operation}])
-(concept name:"multiplication" superconcepts:[{operation}])
-(concept name:"division" superconcepts:[{operation}])
+(concept name:"addition" superconcepts:[(ref path:~operation)])
+(concept name:"subtraction" superconcepts:[(ref path:~operation)])
+(concept name:"multiplication" superconcepts:[(ref path:~operation)])
+(concept name:"division" superconcepts:[(ref path:~operation)])

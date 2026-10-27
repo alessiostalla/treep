@@ -25,9 +25,8 @@
   (typecase stream
     (source-position-tracking-input-stream
      (let ((forms (list)))
-       (loop
-	  :while (peek-char t stream nil)
-	  :do (let ((form (read-form stream language)))
+       (do+ (doplus::while (peek-char t stream nil))
+	  (let ((form (read-form stream language)))
 		(push form forms)
 		(typecase form
 		  (reference-language
