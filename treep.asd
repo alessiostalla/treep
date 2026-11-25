@@ -34,6 +34,19 @@
   :description "Test system for treep"
   :perform (test-op (op c) (symbol-call :treep/tests :run)))
 
+(defsystem "treep/lionweb"
+  :depends-on ("treep" "lionweb-common-lisp")
+  :components ((:file "core/src/lionweb"))
+  :description "Optional Treep to LionWeb conversion"
+  :in-order-to ((test-op (test-op "treep/lionweb/tests"))))
+
+(defsystem "treep/lionweb/tests"
+  :depends-on ("treep/lionweb" "try")
+  :components ((:file "core/tests/lionweb"))
+  :perform (test-op (op c)
+             (declare (ignore op c))
+             (symbol-call :treep/lionweb/tests :run)))
+
 (defsystem "treep/server"
   :version "0.1.0"
   :author "Alessio Stalla"
