@@ -24,6 +24,18 @@
 (defmethod install-element (e (s system) allow-redefinition)
   (pushnew e (system-roots s))) ;; TODO honor allow-redefinition when forms adhere to an equality protocol
 
+;; Extend an existing language
+
+(defmethod install-element ((c concept-definition) (l language) allow-redefinition)
+  (let ((existing (gethash (concept-name c) (concepts-map l))))
+    (when (and existing (not allow-redefinition))
+      (error "A concept named ~S already exists in ~S" (concept-name c) l))
+    (when existing
+      (setf (slot-value l 'concepts) (remove existing (concepts l))))
+    (push c (slot-value l 'concepts))
+    (setf (gethash (concept-name c) (concepts-map l)) c
+          (form-container c) (make-container :form l :slot (resolve-feature 'concepts l)))))
+
 ;; Install into a Lisp package
 
 (defmethod install-element ((l language) (p package) allow-redefinition)

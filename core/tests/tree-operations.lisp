@@ -1,0 +1,247 @@
+(in-package :treep/tests)
+
+(defun operation (name &rest operands)
+  (let ((operation (make-instance
+                    (treep::ensure-concept-implementation
+                     (lookup-concept name treep:*treep*)))))
+    (loop for (name value) on operands by #'cddr
+          do (set-feature operation name value))
+    operation))
+
+(defun literal (value)
+  (make-instance 'treep::constant :value value))
+
+(defclass evaluation-probe ()
+  ((key :initarg :key :reader probe-key)))
+
+(defmethod evaluate ((probe evaluation-probe) environment)
+  (push (probe-key probe) (cdr (assoc :evaluated environment)))
+  (cdr (assoc (probe-key probe) environment)))
+
+(defun operation-model ()
+  (let ((language (read-form (make-string-input-stream
+                             "(define-language name:\"operation-test\" concepts:[
+  (concept name:\"node\" features:[
+    (attribute name:\"label\")
+    (attribute name:\"type\")
+    (containment name:\"child\")
+    (containment name:\"children\" multiplicity:(multiplicity))
+    (reference name:\"links\" multiplicity:(multiplicity))
+    (reference name:\"bounded\" multiplicity:(multiplicity min:1 max:2))
+  ])
+])"))))
+    (setf (treep::used-languages language) (list treep:*treep*))
+    language))
+
+(defun evaluate-write (node feature value)
+  (evaluate (operation "set-feature" "node" (literal node)
+                       "feature" feature "value" (literal value)) nil))
+
+(defun evaluate-add (node feature value)
+  (evaluate (operation "add-element" "node" (literal node)
+                       "feature" feature "value" (literal value)) nil))
+
+(defun evaluate-remove (node feature value)
+  (evaluate (operation "remove-element" "node" (literal node)
+                       "feature" feature "value" (literal value)) nil))
+
+(deftest test-tree-operations ()
+  (test-operation-evaluation)
+  (test-operation-collections)
+  (test-operation-containments)
+  (test-feature-references)
+  (test-evaluation-bindings)
+  (test-complete-tree-example))
+
+(deftest test-operation-evaluation ()
+  (let* ((treep:*language* (operation-model))
+         (concept (lookup-concept "node"))
+         (class (treep::ensure-concept-implementation concept))
+         (source (make-instance class)))
+    ;; All five definitions belong to Treep itself.
+    (dolist (name '("create-node" "get-feature" "set-feature" "add-element" "remove-element"))
+      (is (eq treep:*treep* (treep::concept-language (lookup-concept name)))))
+    (dolist (designator (list concept class "node" (make-path :name "node")
+                              (treep::ref :target concept)
+                              (treep::ref :path (make-path :name "node"))))
+      (is (eq class (class-of (evaluate (operation "create-node" "concept" (literal designator)) nil)))))
+    ;; Creation can compute the concept by reading a feature at runtime.
+    (set-feature source "type" concept)
+    (is (eq class (class-of
+                   (evaluate (operation "create-node" "concept"
+                                        (operation "get-feature" "node" (literal source) "feature" "type")) nil))))
+    (is (string= "hello" (evaluate-write source "label" "hello")))
+    (let* ((child (make-instance class))
+           (read-label (operation "get-feature" "node" (literal source) "feature" "label")))
+      (evaluate-write source "child" child)
+      (is (string= "hello" (evaluate
+                            (operation "set-feature" "node" (literal child)
+                                       "feature" "label" "value" read-label) nil)))
+      ;; Nested reads navigate to a descendant without copying it.
+      (is (string= "hello" (evaluate
+                            (operation "get-feature" "node"
+                                       (operation "get-feature" "node" (literal source) "feature" "child")
+                                       "feature" "label") nil))))
+    ;; Textual syntax and round-tripping use the Treep-defined concepts.
+    (let* ((form (read-form (make-string-input-stream "(create-node concept:~node)")))
+           (text (with-output-to-string (stream) (write-form form stream))))
+      (is (eq class (class-of (evaluate form nil))))
+      (is (eq class (class-of (evaluate (read-form (make-string-input-stream text)) nil)))))
+    (signals (error) (evaluate (operation "create-node" "concept" "missing") nil))
+    (signals (error) (evaluate (operation "create-node" "concept" 42) nil))
+    (signals (error) (evaluate-write source "missing" 42))
+    ;; Operands are evaluated once, left to right, with the caller's environment.
+    (let ((environment (list (cons :node source) (cons :feature "label")
+                             (cons :value "from environment") (cons :evaluated nil))))
+      (is (string= "from environment"
+                   (evaluate
+                    (operation "set-feature"
+                               "node" (make-instance 'evaluation-probe :key :node)
+                               "feature" (make-instance 'evaluation-probe :key :feature)
+                               "value" (make-instance 'evaluation-probe :key :value))
+                    environment)))
+      (is (equal '(:value :feature :node) (cdr (assoc :evaluated environment)))))
+    (is (= 42 (evaluate 42 nil)))
+    (is (null (evaluate (literal nil) nil)))))
+
+(deftest test-operation-collections ()
+  (let* ((treep:*language* (operation-model))
+         (class (treep::ensure-concept-implementation (lookup-concept "node")))
+         (node (make-instance class))
+         (a (make-instance class))
+         (b (make-instance class)))
+    ;; An unbound collection starts empty; insertion appends in order.
+    (is (equal (list a) (evaluate-add node "links" a)))
+    (is (equal (list a b) (evaluate-add node "links" b)))
+    (is (null (treep::form-container a)))
+    (is (equal (list b) (evaluate-remove node "links" a)))
+    (is (equal (list b) (evaluate-remove node "links" a)))
+    (evaluate-add node "links" b)
+    (is (equal (list b) (evaluate-remove node "links" b)))
+    ;; Dynamic feature names are expressions too.
+    (is (equal (list b a) (evaluate-add node (literal "links") a)))
+    (evaluate-write node "label" "scalar")
+    (signals (error) (evaluate-add node "label" a))
+    (signals (error) (evaluate-remove node "label" a))
+    (is (string= "scalar" (get-feature node "label")))
+    (evaluate-add node "bounded" a)
+    (evaluate-add node "bounded" b)
+    (signals (error) (evaluate-add node "bounded" a))
+    (is (equal (list a b) (get-feature node "bounded")))
+    (evaluate-remove node "bounded" b)
+    (signals (error) (evaluate-remove node "bounded" a))
+    (is (equal (list a) (get-feature node "bounded")))
+    (signals (error) (evaluate-write node "links" 42))
+    (is (equal (list b a) (get-feature node "links")))))
+
+(deftest test-operation-containments ()
+  (let* ((treep:*language* (operation-model))
+         (class (treep::ensure-concept-implementation (lookup-concept "node")))
+         (parent (make-instance class))
+         (other (make-instance class))
+         (a (make-instance class))
+         (b (make-instance class)))
+    (evaluate-add parent "children" a)
+    (is (eq parent (treep::container-form (treep::form-container a))))
+    (signals (error) (evaluate-add parent "children" a))
+    (signals (error) (evaluate-add other "children" a))
+    (signals (error) (evaluate-write parent "child" a))
+    (signals (error) (evaluate-add a "children" parent))
+    (signals (error) (evaluate-add parent "children" parent))
+    (signals (error) (evaluate-add parent "children" 42))
+    (is (equal (list a) (get-feature parent "children")))
+    (is (null (evaluate-remove parent "children" a)))
+    (is (null (treep::form-container a)))
+    (evaluate-add other "children" a)
+    (is (eq other (treep::container-form (treep::form-container a))))
+    ;; Replacing and clearing containments detaches the previous children.
+    (evaluate-write other "children" (list b))
+    (is (null (treep::form-container a)))
+    (is (eq other (treep::container-form (treep::form-container b))))
+    (evaluate-write other "children" nil)
+    (is (null (treep::form-container b)))
+    (evaluate-write parent "child" a)
+    (evaluate-write parent "child" b)
+    (is (null (treep::form-container a)))
+    (is (eq parent (treep::container-form (treep::form-container b))))
+    (evaluate-write parent "child" nil)
+    (is (null (treep::form-container b)))))
+
+(deftest test-feature-references ()
+  (let* ((treep:*language* (operation-model))
+         (concept (lookup-concept "node"))
+         (class (treep::ensure-concept-implementation concept))
+         (node (make-instance class))
+         (reference (read-form (make-string-input-stream "(ref path:~node:label)")))
+         (environment (make-hash-table :test #'equal)))
+    (is (eq (treep::lookup-feature "label" class) (evaluate reference nil)))
+    (is (eq (evaluate reference nil)
+            (evaluate (read-form (make-string-input-stream
+                                 "(ref path:~operation-test:node:label)")) nil)))
+    ;; A node binding does not change the meaning of a concept-feature path.
+    (setf (gethash "node" environment) node)
+    (is (eq (evaluate reference nil) (evaluate reference environment)))
+    (is (string= "copied" (evaluate-write node reference "copied")))
+    (is (string= "copied" (evaluate (operation "get-feature" "node" (literal node)
+                                              "feature" reference) environment)))
+    (let* ((text (with-output-to-string (stream) (write-form reference stream)))
+           (roundtrip (read-form (make-string-input-stream text))))
+      (is (eq (evaluate reference nil) (evaluate roundtrip nil))))
+    (is (null (treep::ref-target reference)))
+    ;; Inherited features are resolved through the concept's effective slots.
+    (let ((derived (read-form (make-string-input-stream
+                              "(concept name:\"derived\" superconcepts:[(ref path:~node)])"))))
+      (install derived :into treep:*language*)
+      (let* ((instance (make-instance (treep::ensure-concept-implementation derived)))
+             (inherited (read-form (make-string-input-stream "(ref path:~derived:label)"))))
+        (is (string= "inherited" (evaluate-write instance inherited "inherited")))
+        (is (string= "inherited" (get-feature instance "label")))))
+    (is (eq (lookup-concept '("treep" "binding"))
+            (evaluate (read-form (make-string-input-stream "(ref path:~treep:binding)")) nil)))
+    (dolist (text '("(ref path:~node:missing)"
+                    "(ref path:~operation-test:node:missing)"
+                    "(ref path:~operation-test:missing:label)"
+                    "(ref path:~operation-test:node:label:extra)"))
+      (signals (error) (evaluate (read-form (make-string-input-stream text)) nil)))))
+
+(deftest test-evaluation-bindings ()
+  (let* ((environment (make-hash-table :test #'equal))
+         (binding (make-instance 'treep::binding :name "value" :value (literal nil)))
+         (reference (treep::ref :path (make-path :name "value"))))
+    (is (null (evaluate binding environment)))
+    (is (nth-value 1 (gethash "value" environment)))
+    (is (null (evaluate reference environment)))
+    (setf (gethash "value" environment) 42)
+    (is (= 42 (evaluate reference environment)))
+    (is (= 7 (evaluate (treep::ref :target 7) environment)))
+    (signals (error) (evaluate reference (make-hash-table :test #'equal)))
+    (signals (error) (evaluate binding nil))))
+
+(deftest test-complete-tree-example ()
+  (with-open-file (stream (asdf:system-relative-pathname
+                          "treep" "examples/build-tree.treep"))
+    ;; The first form declares the data model. The remaining forms are the
+    ;; program; all construction and mutation happen through Treep evaluation.
+    (let* ((treep:*language* (read-form stream))
+           (environment (make-hash-table :test #'equal)))
+      (setf (treep::used-languages treep:*language*) (list treep:*treep*))
+      (let ((program (treep:load stream treep:*language*)))
+        ;; Run the same parsed program twice to catch cached binding references.
+        (dotimes (run 2)
+          (let ((env (if (zerop run) environment (make-hash-table :test #'equal))))
+            (dolist (form program) (evaluate form env))
+            (let ((root (gethash "root" env))
+                  (source (gethash "source" env))
+                  (kept (gethash "kept" env))
+                  (removed (gethash "removed" env))
+                  (leaf (gethash "leaf" env)))
+              (is (string= "original" (get-feature root "label")))
+              (is (string= "changed" (get-feature source "label")))
+              (is (equal (list kept) (get-feature root "children")))
+              (is (equal (list leaf) (get-feature kept "children")))
+              (is (eq root (treep::container-form (treep::form-container kept))))
+              (is (eq kept (treep::container-form (treep::form-container leaf))))
+              (is (null (treep::form-container removed)))
+              (if (zerop run)
+                  (is (eq root (gethash "root" environment)))
+                  (is (not (eq root (gethash "root" environment))))))))))))

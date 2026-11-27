@@ -2,8 +2,11 @@
   :version "0.1.0"
   :author "Alessio Stalla"
   :license "AGPL"
-  :depends-on ("closer-mop" "clutter" "doplus" "fset" "trivial-gray-streams")
+  :defsystem-depends-on ("treep-asdf")
+  :depends-on ("treep-asdf" "closer-mop" "clutter" "doplus" "fset" "trivial-gray-streams")
+  :serial t
   :components ((:module "core/src"
+                :serial t
                 :components
                 ((:file "packages")
 		 (:file "concepts")
@@ -15,8 +18,11 @@
 		 (:file "migrate")
 		 (:file "transform")
 		 (:file "eval")
-		 (:file "asdf"))))
-  :description "Treep is a Language Workbench core for CLOS"
+		 (:file "asdf")))
+               ("treep/asdf:source-file" "languages/tree-operations"
+                :package "TREEP" :into-language "treep")
+               (:file "core/src/tree-operations"))
+  :description "Treep is a Tree Processing language, or a Language Workbench Core for CLOS"
   :in-order-to ((test-op (test-op "treep/tests"))))
 
 (defsystem "treep/tests"
@@ -29,6 +35,8 @@
 		 (:file "io")
 		 (:file "annotations")
 		 (:file "install")
+		 (:file "asdf")
+		 (:file "tree-operations")
 		 (:file "migrate")
 		 (:file "suite"))))
   :description "Test system for treep"

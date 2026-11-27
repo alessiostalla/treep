@@ -264,13 +264,26 @@
     (unless the-feature
       (error "Unknown feature ~S in ~S" feature form))
     ;; TODO check multiplicity
-    (setf (slot-value form (closer-mop:slot-definition-name the-feature)) value)
-    (when (containment? the-feature)
-      (labels ((set-parent (f)
-		 (typecase f
-		   (form (setf (form-container f) (make-container :form form :slot the-feature)))
-		   (list (map nil #'set-parent f)))))
-	(set-parent value)))
+    (let* ((slot (closer-mop:slot-definition-name the-feature))
+           (old-value (when (slot-boundp form slot) (slot-value form slot))))
+      (setf (slot-value form slot) value)
+      (when (containment? the-feature)
+        (labels ((clear-parent (f)
+                   (typecase f
+                     (form
+                      (let ((container (form-container f)))
+                        (when (and container
+                                   (eq (container-form container) form)
+                                   (eq (container-slot container) the-feature))
+                          (setf (form-container f) nil))))
+                     (list (map nil #'clear-parent f))))
+                 (set-parent (f)
+                   (typecase f
+                     (form (setf (form-container f)
+                                 (make-container :form form :slot the-feature)))
+                     (list (map nil #'set-parent f)))))
+          (clear-parent old-value)
+          (set-parent value))))
     value))
 
 (defun ensure-concept-implementation (concept)

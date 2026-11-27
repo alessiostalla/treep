@@ -1,0 +1,22 @@
+(concept name:"create-node" features:[
+  (containment name:"concept")
+])
+(concept name:"get-feature" features:[
+  (containment name:"node")
+  (containment name:"feature")
+])
+(concept name:"set-feature" features:[
+  (containment name:"node")
+  (containment name:"feature")
+  (containment name:"value")
+])
+(concept name:"add-element" features:[
+  (containment name:"node")
+  (containment name:"feature")
+  (containment name:"value")
+])
+(concept name:"remove-element" features:[
+  (containment name:"node")
+  (containment name:"feature")
+  (containment name:"value")
+])

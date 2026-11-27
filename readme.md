@@ -22,14 +22,134 @@ when ASDF processes the system definition:
 (asdf:defsystem "my-system"
   :defsystem-depends-on ("treep")
   :depends-on ("treep")
-  :components (("treep:source-file" "language")
+  :components ((:file "packages")
+               ("treep:source-file" "language"
+                :package "MY-SYSTEM" :depends-on ("packages"))
                (:file "main" :depends-on ("language"))))
 ```
 
-This reads `language.treep` with `treep:load` during both ASDF `compile-op` and
-`load-op`. It does not compile Treep to Lisp, produce a FASL, or install the read
-forms into the active Treep system. Use `:depends-on` for later components that
-need the Treep file read first.
+This reads `language.treep` with `treep:load` and installs its forms into the
+active `treep:*system*` during both ASDF `compile-op` and `load-op`. The optional
+`:package` names an existing Lisp package into which the definitions are also
+installed. Define that package in a preceding Lisp component. Without
+`:package`, forms are installed only into the active Treep system; the ambient
+Lisp `*package*` does not select a destination. A `(language name:"...")`
+reader directive selects a language without becoming a system root.
+
+Treep files are read from source in each phase; they do not produce FASLs.
+Installation allows redefinition, following `treep:install`'s default behavior.
+Use `:depends-on` for later components that need these definitions at compile
+or load time. A package destination currently supports language and concept
+definitions through the existing installation protocol; other top-level forms
+need an appropriate `treep:install-element` method.
+
+The optional `:into-language "treep"` installs top-level concept definitions into
+an existing language, extending it instead of creating a separate language. The
+language must already be registered in the active system. This is how Treep's
+own operation concepts are added to `treep:*treep*`.
+
+Treep keeps its `treep` system name. A small independent `treep-asdf` system
+declares the component class so ASDF can parse Treep's own system definition
+before its runtime is loaded. The runtime loads before the `.treep` components.
+The class is also available as `treep/asdf:source-file`; `treep:source-file`
+remains the public alias after Treep loads. Merely finding the `treep` system
+loads this small ASDF extension, not the Treep runtime.
+
+## Tree operations
+
+The five operation concepts are defined in `languages/tree-operations.treep`
+and belong to the built-in Treep language. Their Lisp evaluation methods live
+in `core/src/tree-operations.lisp`. Call `(treep:evaluate form environment)` to
+execute a form. Each operand is evaluated once, from left to right, with the
+same environment.
+
+| Operation | Operands | Result |
+| --- | --- | --- |
+| `create-node` | `concept` | A new instance |
+| `get-feature` | `node`, `feature` | The feature's value |
+| `set-feature` | `node`, `feature`, `value` | The assigned value |
+| `add-element` | `node`, `feature`, `value` | The resulting collection |
+| `remove-element` | `node`, `feature`, `value` | The resulting collection |
+
+The `concept` operand can evaluate to a concept definition, a concept class, a
+name or path resolved in `treep:*language*`, or a `ref` to a concept. Feature
+operands can reference a feature with `(ref path:~node:label)` or its fully
+qualified form `(ref path:~my-language:node:label)`. Resolution includes inherited
+features. The two-part form prefers a concept's feature; if no concept matches
+the first part, it denotes a language-qualified concept as before. These paths
+refer to feature definitions, independently of any runtime node binding.
+Strings and feature metaobjects remain accepted by the Lisp-backed operations.
+All operands can be nested operations. For example,
+when `item` is a concept in the current language with an attribute `label`:
+
+```text
+(set-feature node:(create-node concept:~item)
+             feature:(ref path:~item:label) value:"hello")
+```
+
+This creates an item, assigns its label, and returns `"hello"`. A concept can
+also be computed by a `get-feature` operation rather than given as a path.
+Nested `get-feature` operations navigate children or descendants.
+
+Numbers, strings, paths, and other ordinary values evaluate to themselves.
+`(constant value:...)` returns its value without evaluating it; use a constant
+to supply an existing runtime node without treating it as executable code.
+For example, Lisp can place an existing node into an operation read from text:
+
+```lisp
+(let ((expression (treep:read-form
+                   (make-string-input-stream
+                    "(get-feature feature:(ref path:~item:label))"))))
+  (treep:set-feature expression "node"
+                     (make-instance 'treep::constant :value existing-node))
+  (treep:evaluate expression nil))
+```
+
+Collection operations work on list-valued features with multiple multiplicity,
+including containments and references. An unbound collection starts empty for
+these operations. Addition appends; removal removes the first `eql` match and
+leaves the collection unchanged if no match exists. Collection writes enforce
+declared minimum and maximum sizes before mutation. Reading an unbound feature
+still signals the usual unbound-slot error.
+
+Containment writes reject duplicate children, cycles, and children owned by a
+different parent or feature. Remove a child before inserting it elsewhere.
+Removal and replacement clear old parent links; references do not change their
+targets' parent links. These checks apply to the evaluated operations; the
+low-level Lisp `set-feature` still does not perform general value validation.
+
+### Complete example
+
+[`examples/build-tree.treep`](examples/build-tree.treep) declares a node concept,
+creates a source node and a root, copies the source's label to the root, builds
+two levels of children, and removes one child. Changing the source's label
+after the copy leaves the root's label intact. The resulting tree is
+`root -> kept -> leaf`, with `removed` detached.
+
+`binding` evaluates its value and stores it under its name in an environment
+created with `(make-hash-table :test #'equal)`. A `ref` with an unqualified path
+reads that environment, including bindings whose value is `nil`. Explicit
+reference targets take precedence; otherwise unresolved binding names fall back
+to concept or feature lookup in the current language. Binding lookups are not cached in
+the reference, so a parsed program can run in independent environments.
+
+The following Lisp driver supplies the environment and connects the example's
+data language to Treep. All tree construction and mutation are in the Treep
+file; language composition currently needs this Lisp setup.
+
+```lisp
+(with-open-file (stream (asdf:system-relative-pathname
+                        "treep" "examples/build-tree.treep"))
+  (let* ((treep:*language* (treep:read-form stream))
+         (environment (make-hash-table :test #'equal)))
+    (setf (treep::used-languages treep:*language*) (list treep:*treep*))
+    (dolist (form (treep:load stream treep:*language*))
+      (treep:evaluate form environment))
+    (gethash "root" environment)))
+```
+
+`test-complete-tree-example` executes this same file twice with separate
+environments and checks copied values, child identities, and parent links.
 
 ## LionWeb conversion
 
