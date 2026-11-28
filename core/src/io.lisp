@@ -96,6 +96,7 @@
 	(error "Unknown concept ~S in ~S" name language))))
 
 (defun read-special-literal (stream)
+  (read-char stream) ; consume the # prefix
   (let ((ch (peek-char nil stream)))
     (cond
       ((or (char= ch #\t) (char= ch #\T))

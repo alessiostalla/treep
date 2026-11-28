@@ -1,0 +1,4 @@
+(concept name:"feature" features:[
+  @(editor:checkbox label:"Computed")
+  (attribute name:"computed")
+])

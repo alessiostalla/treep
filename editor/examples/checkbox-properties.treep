@@ -1,0 +1,13 @@
+(define-language name:"settings" concepts:[
+  (concept name:"settings" features:[
+    (attribute name:"name")
+    @(editor:checkbox label:"Enabled")
+    (attribute name:"enabled")
+    @(editor:checkbox label:"Archived")
+    (attribute name:"archived")
+  ])
+])
+
+(language name:"settings")
+
+(settings name:"Build documentation" enabled:#t archived:#f)

@@ -64,3 +64,23 @@
                 :components
                 ((:file "server"))))
   :description "HTTP access to the running Treep image")
+
+(asdf:defsystem "treep/editor"
+  :author "Alessio Stalla"
+  :license "AGPL"
+  :pathname "editor/"
+  :depends-on ("treep" "cl-json")
+  :serial t
+  :components ((:static-file "core-editor.treep")
+               (:file "lisp/src/annotations")
+               (:file "lisp/src/snapshot"))
+  :description "Treep integration with the Rich Code Editor"
+  :in-order-to ((asdf:test-op (asdf:test-op "treep/editor/tests"))))
+
+(asdf:defsystem "treep/editor/tests"
+  :pathname "editor/"
+  :depends-on ("treep/editor" "try")
+  :components ((:file "lisp/tests/snapshot"))
+  :perform (asdf:test-op (op c)
+             (declare (ignore op c))
+             (uiop:symbol-call :treep/rich-code/tests :run)))
