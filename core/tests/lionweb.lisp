@@ -54,7 +54,12 @@
     (is (= 1 (length (lionweb/m3:all-properties special))))))
 
 (defun run ()
-  (let ((result (try '(test-conversion test-inheritance) :debug nil :print 'unexpected)))
+  (let ((result (try '(test-conversion test-inheritance test-booleans) :debug nil :print 'unexpected)))
     (unless (passedp result)
       (error "Treep LionWeb tests failed: ~A" result))
     result))
+
+(deftest test-booleans ()
+  (is (equal "false" (treep/lionweb::%wire-value 'treep:f "Boolean")))
+  (is (equal "true" (treep/lionweb::%wire-value t "Boolean")))
+  (is (null (treep/lionweb::%wire-value nil "Boolean"))))

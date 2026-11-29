@@ -12,6 +12,14 @@ If Lisp is a LISt Processor, Treep is a (syntax) TREE Processor. A dedicated hig
 
 While Treep itself has no symbols, being defined in terms of CLOS objects and metaobjects implies the use of symbols at some point. Treep solves this by using uninterned symbols until the code is compiled to Lisp. When that happens, a target package is designated (by the user, or automatically by the system): Treep will import all the relevant uninterned symbols into that package, thus making the objects and classes conveniently accessible from Lisp.
 
+## Boolean values and absence
+
+Treep's Boolean literals are `#t` and `#f`. They read as `cl:t` and the
+symbol `treep:f`, respectively. `treep:f` is distinct from Lisp
+`nil`, which denotes an absent value or an empty collection. For example, an
+unset multiplicity maximum remains `nil` (unbounded); it is not false.
+When inspecting Treep values from Lisp, compare false with `(eq value 'treep:f)`.
+
 ## ASDF systems
 
 Add Treep files to an ASDF system with the `treep:source-file` component type. Load
@@ -150,6 +158,19 @@ file; language composition currently needs this Lisp setup.
 
 `test-complete-tree-example` executes this same file twice with separate
 environments and checks copied values, child identities, and parent links.
+
+## Rich-code documents
+
+The local [rich-code editor integration](editor/README.md) uses the sibling
+`rich-code-editor` project to view the reflected Treep core language and edit
+Treep programs as documents. It supports nested code blocks, semantic string
+properties, document prose, `.treep` import/export, rich-document JSON, and
+validation with Treep's native reader. Start it with `pnpm install` and
+`pnpm dev` in `editor/`, then open <http://127.0.0.1:5175/>.
+
+The separate `treep/editor` system in `treep.asd` supplies effective concept metadata and
+syntax snapshots. The integration reads programs without installing or
+evaluating them. See the editor README for setup and current boundaries.
 
 ## LionWeb conversion
 

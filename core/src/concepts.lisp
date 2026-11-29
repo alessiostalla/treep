@@ -1,5 +1,9 @@
 (in-package :treep)
 
+(deftype boolean ()
+  "A Treep Boolean value: CL:T or TREEP:F. NIL denotes absence."
+  '(member t f))
+
 (defclass concept (clutter:standard-class-with-attributes)
   ((definition :initform nil :initarg :definition :accessor concept-definition)))
 
@@ -176,7 +180,7 @@
   
 (defconcept feature (named)
   ((multiplicity :initarg :multiplicity :accessor feature-multiplicity :initform (make-instance 'multiplicity :min 1 :max 1) :feature-name "multiplicity" :kind :containment)
-   (computed :initarg :computed :accessor feature-computed :initform nil :feature-name "computed" :kind :attribute)
+   (computed :initarg :computed :accessor feature-computed :initform 'f :feature-name "computed" :kind :attribute :type boolean)
    (slot-name :accessor feature-slot-name :initarg :slot-name :initform nil :kind :internal :feature-name "slot-name"))
   (:language *treep*))
 

@@ -22,9 +22,12 @@
                                      :package "TREEP/TESTS/NO-SUCH-PACKAGE")))
       (is (null (known-languages))))
     ;; A real ASDF plan verifies ordering against a subsequent Lisp component.
+    ;; Reset only the fixture so repeated runs reload it into the fresh Treep
+    ;; system, without :FORCE options that conflict with an enclosing TEST-OP.
+    (asdf:clear-system "treep-asdf-fixture")
     (asdf:load-asd (asdf:system-relative-pathname
                     "treep" "core/tests/fixtures/treep-asdf-fixture.asd"))
-    (asdf:compile-system "treep-asdf-fixture" :force t)
+    (asdf:compile-system "treep-asdf-fixture")
     (asdf:load-system "treep-asdf-fixture")
     (let* ((symbol (find-symbol "node" "TREEP/TESTS/ASDF-FIXTURE"))
            (class (find-class symbol))

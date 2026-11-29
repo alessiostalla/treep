@@ -1,9 +1,9 @@
 (defpackage treep
   (:use :cl :doplus)
-  (:shadow #:documentation #:load)
+  (:shadow #:boolean #:documentation #:load)
   (:import-from :treep/asdf #:source-file)
-  (:export #:concept #:concept-definition #:concept-name #:concepts
-	   #:features #:feature-name #:find-language #:form-annotations
+  (:export #:boolean #:concept #:concept-definition #:concept-name #:concepts
+	   #:f #:features #:feature-name #:find-language #:form-annotations
 	   #:get-feature #:evaluate
 	   #:install #:install-element #:install-into-package
 	   #:known-languages

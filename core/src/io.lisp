@@ -104,7 +104,7 @@
        t)
       ((or (char= ch #\f) (char= ch #\F))
        (read-char stream)
-       nil)
+       'f)
       (t (error "Not a boolean: ~A" ch)))))
 
 (defun read-list (stream language element-reader)
@@ -199,6 +199,7 @@
 
 (defun write-form (form stream &optional (language *language*))
   (typecase form
+    (boolean (princ (if (eq form 'f) "#f" "#t") stream))
     (form (write-proper-form form stream language))
     (path
      (write-char #\~ stream)
@@ -208,7 +209,8 @@
 
 (defun feature-transient? (f)
   (or (eq (feature-kind f) :internal)
-      (feature-computed f)))
+      (let ((computed (feature-computed f)))
+        (and computed (not (eq computed 'treep:f))))))
 
 (defun write-proper-form (form stream language)
   (dolist (a (form-annotations form))
