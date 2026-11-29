@@ -19,7 +19,7 @@
   ;; Explicit false leaves the slot bound, distinct from a missing constant value.
   (let ((false (treep:read-form (make-string-input-stream "(constant value:#f)")))
         (true (treep:read-form (make-string-input-stream "(constant value:#t)"))))
-    (is (null (treep:get-feature false "value")))
+    (is (eq 'treep:f (treep:get-feature false "value")))
     (is (eq t (treep:get-feature true "value"))))
   (signals (error) (treep/rich-code:document-snapshot "(unknown-concept)")))
 
@@ -35,7 +35,19 @@
     (is (equal "checkbox" (gethash "widget" (gethash "editor" feature))))
     (is (equal "Enabled" (gethash "label" (gethash "editor" feature))))))
 
+(deftest test-text-values ()
+  (is (null (treep:lookup-concept "text-value" treep:*treep*)))
+  (is (treep:lookup-concept "text-value" treep/rich-code:*editor-language*))
+  (let* ((snapshot (treep/rich-code:document-snapshot
+                    "(editor:text-value syntax:\"multiplicity\" text:\" not valid yet \" original:(multiplicity min:0 max:1))"))
+         (value (aref (gethash "forms" snapshot) 0))
+         (text (find "text" (gethash "features" value)
+                     :key (lambda (feature) (gethash "name" feature)) :test #'equal)))
+    (is (equal "editor:text-value" (gethash "concept" value)))
+    ;; Reading an editor node preserves text; it does not process or substitute it.
+    (is (equal "\" not valid yet \"" (gethash "source" (gethash "value" text))))))
+
 (defun run ()
-  (let ((result (try '(test-rich-code test-editor-annotations) :debug nil :print 'unexpected)))
+  (let ((result (try '(test-rich-code test-editor-annotations test-text-values) :debug nil :print 'unexpected)))
     (unless (passedp result) (error "Rich code tests failed: ~A" result))
     result))

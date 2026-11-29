@@ -12,10 +12,30 @@
 (defun persistent-features (class)
   (unless (closer-mop:class-finalized-p class)
     (closer-mop:finalize-inheritance class))
-  (remove-if (lambda (slot)
-               (or (null (treep:feature-name slot))
-                   (treep::feature-transient? slot)))
-             (closer-mop:class-slots class)))
+  (let ((seen (make-hash-table :test #'eq))
+        (names nil))
+    (labels ((visit (current)
+               (when (or (gethash current seen) (not (typep current 'treep:concept)))
+                 (return-from visit))
+               (setf (gethash current seen) t)
+               (dolist (parent (closer-mop:class-direct-superclasses current)) (visit parent))
+               (let* ((direct (closer-mop:class-direct-slots current))
+                      (definition (treep:concept-definition current))
+                      ;; Treep definitions are authoritative; Lisp-backed core
+                      ;; concepts fall back to their direct slot declaration order.
+                      (declared (when definition
+                                  (loop for feature in (treep:features definition)
+                                        for slot = (find (treep:feature-name feature) direct
+                                                         :key #'treep:feature-name :test #'equal)
+                                        when slot collect slot))))
+                 (dolist (slot (append declared direct))
+                   (let ((name (treep:feature-name slot)))
+                     (when (and name (not (member name names :test #'equal)))
+                       (push name names)))))))
+      (visit class))
+    (loop for name in (nreverse names)
+          for slot = (treep::lookup-feature name class)
+          when (and slot (not (treep::feature-transient? slot))) collect slot)))
 
 (defun concept-key (definition)
   (format nil "~A:~A"
@@ -47,7 +67,7 @@
                           (setf item (remove-if (lambda (annotation)
                                                  (typep annotation 'treep::runtime-only-annotation))
                                                item)))
-                        (when (or item (not (equal name "annotations")))
+                        (when (or item (and (multiple-p slot) (not (equal name "annotations"))))
                           (list (object "name" name "value"
                                         (if (and (null item) (multiple-p slot))
                                             (object "kind" "list" "items" #())
@@ -55,31 +75,50 @@
     (cons (object "kind" "list" "items" (sequence-json (mapcar #'value-json value))))
     (t
      (object "kind" "literal" "source"
-             (cond ((null value) "#f")
+             (cond ((null value) (error "NIL denotes absence, not a Treep literal"))
+                   ((eq value 'treep:f) "#f")
                    ((eq value t) "#t")
                    ((or (stringp value) (numberp value) (treep:path-p value))
                     (with-output-to-string (out) (treep:write-form value out)))
                    (t (error "Cannot edit runtime value ~S as Treep source" value)))))))
 
 (defun concept-json (definition)
-  (let ((class (treep::ensure-concept-implementation definition)))
+  (let ((class (treep::ensure-concept-implementation definition))
+        (label (concept-label-annotation definition))
+        (order (concept-editor-annotation definition 'feature-order))
+        (syntax (checked-syntax-name (concept-editor-annotation definition 'text-syntax))))
+    (when order
+      (let ((names (feature-order-names order))
+            (available (mapcar #'treep:feature-name (persistent-features class))))
+        (unless (and (every #'stringp names)
+                     (= (length names) (length (remove-duplicates names :test #'equal)))
+                     (every (lambda (name) (member name available :test #'equal)) names))
+          (error "Feature order must name distinct existing features of ~A" (treep:concept-name definition)))))
     (object "key" (concept-key definition) "name" (treep:concept-name definition)
+            "editor" (when (or label order syntax)
+                       (object "label" (when label (block-label-text label))
+                               "featureOrder" (when order (sequence-json (feature-order-names order)))
+                               "syntax" syntax))
             "features"
             (sequence-json
              (loop for slot in (persistent-features class)
                    for annotation = (checkbox-annotation class (treep:feature-name slot))
+                   for syntax = (checked-syntax-name (feature-editor-annotation class (treep:feature-name slot) 'text-syntax))
                    do (when (and annotation (or (multiple-p slot)
                                                 (not (eq (treep::feature-kind slot) :attribute))))
                         (error "Checkbox requires a single attribute: ~A" (treep:feature-name slot)))
+                   do (when (and syntax (or annotation (multiple-p slot)
+                                           (eq (treep::feature-kind slot) :reference)))
+                        (error "Text syntax requires a single attribute or containment: ~A" (treep:feature-name slot)))
                    collect (object "name" (treep:feature-name slot)
                                    "kind" (string-downcase (treep::feature-kind slot))
                                    "min" (or (car (bounds slot)) 0)
                                    "max" (cdr (bounds slot))
                                    "multiple" (multiple-p slot)
-                                   "editor" (when annotation
-                                              (object "widget" "checkbox"
+                                   "editor" (cond (syntax (object "widget" "text-syntax" "syntax" syntax))
+                                                  (annotation (object "widget" "checkbox"
                                                       "label" (or (checkbox-label annotation)
-                                                                  (treep:feature-name slot))))))))))
+                                                                  (treep:feature-name slot)))))))))))
 
 (defun snapshot (forms languages)
   (object "format" "treep-rich-code-1"
@@ -87,6 +126,19 @@
                       (loop for language in languages append
                             (mapcar #'concept-json (reverse (treep:concepts language)))))
           "forms" (sequence-json (mapcar #'value-json forms))))
+
+(defun contains-text-value-p (value)
+  (let ((seen (make-hash-table :test #'eq)))
+    (labels ((visit (item)
+               (cond ((typep item 'text-value) t)
+                     ((listp item) (some #'visit item))
+                     ((and (typep item 'treep::form) (not (gethash item seen)))
+                      (setf (gethash item seen) t)
+                      (some (lambda (slot)
+                              (and (slot-boundp item (closer-mop:slot-definition-name slot))
+                                   (visit (treep:get-feature item slot))))
+                            (persistent-features (class-of item)))))))
+      (visit value))))
 
 (defun document-snapshot (source)
   "Read SOURCE without installing or evaluating it and return a JSON-ready snapshot."
@@ -98,6 +150,8 @@
     (with-input-from-string (stream source)
       (loop while (peek-char t stream nil) do
           (let ((form (treep:read-form stream (reading-context language))))
+          (when (and (typep form 'treep:language) (contains-text-value-p form))
+            (error "Editor text values in a language definition require substitution before language processing. Reopen the rich-document JSON to continue editing; substitution is not implemented yet."))
           (push form forms)
           (typecase form
             (treep:language
@@ -138,5 +192,34 @@
                                                 (list (make-instance 'checkbox :label (checkbox-label annotation)))))
                            feature)))))
          (language (make-instance 'treep:language :name "treep")))
+    (loop for definition in (reverse (treep:concepts treep:*treep*))
+          for reflected in definitions
+          for annotation = (concept-label-annotation definition)
+          when annotation do
+            (treep:set-feature reflected "annotations"
+                               (list (make-instance 'block-label :text (block-label-text annotation)))))
+    (loop for definition in (reverse (treep:concepts treep:*treep*))
+          for reflected in definitions
+          for annotation = (concept-editor-annotation definition 'feature-order)
+          when annotation do
+            (treep:set-feature reflected "annotations"
+                               (append (treep:form-annotations reflected)
+                                       (list (make-instance 'feature-order :names (feature-order-names annotation))))))
+    (loop for definition in (reverse (treep:concepts treep:*treep*))
+          for reflected in definitions
+          for annotation = (concept-editor-annotation definition 'text-syntax)
+          when annotation do
+            (treep:set-feature reflected "annotations"
+                               (append (treep:form-annotations reflected)
+                                       (list (make-instance 'text-syntax :name (text-syntax-name annotation))))))
+    (loop for definition in (reverse (treep:concepts treep:*treep*))
+          for reflected in definitions
+          for class = (treep::ensure-concept-implementation definition) do
+            (loop for feature in (treep:features reflected)
+                  for annotation = (feature-editor-annotation class (treep:feature-name feature) 'text-syntax)
+                  when annotation do
+                    (treep:set-feature feature "annotations"
+                                       (append (treep:form-annotations feature)
+                                               (list (make-instance 'text-syntax :name (text-syntax-name annotation)))))))
     (treep:set-feature language "concepts" definitions)
     (snapshot (list language) (list treep:*treep* *editor-language*))))

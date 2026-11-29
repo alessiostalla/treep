@@ -14,6 +14,10 @@
     (is (string= (treep::language-ref-name lang) "foo"))))
 
 (deftest boolean-io ()
+  (is (typep t 'treep:boolean))
+  (is (typep 'treep:f 'treep:boolean))
+  (is (not (typep nil 'treep:boolean)))
+  (is (not (typep 'other 'treep:boolean)))
   (is (eq 'treep:f (read-form (make-string-input-stream "#f"))))
   (is (not (null 'treep:f)))
   (is (eq t (read-form (make-string-input-stream "#t"))))

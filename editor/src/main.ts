@@ -5,8 +5,9 @@ import { activeBlock, applyMark, blockNodeViews, deleteActiveBlock, richCodeSetu
 import { EditorState, Selection } from "prosemirror-state";
 import type { Command } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import { createTreepEditor, nodeKey, treepSource, readSavedDocument } from "./model";
+import { createTreepEditor, nodeKey, orderedFeatures, treepSource, readSavedDocument } from "./model";
 import type { Snapshot } from "./model";
+import { TEXT_VALUE_NODE } from "./textValue";
 
 document.getElementById("app")!.innerHTML = `
   <header><div><span class="eyebrow">Treep / Rich Code Editor</span><h1>Code, as a document.</h1></div>
@@ -27,7 +28,7 @@ document.getElementById("app")!.innerHTML = `
     <p class="hint">Ctrl+Enter: insert menu<br>Ctrl+.: all blocks<br>Mod+Z: undo</p>
   </aside><section class="paper"><div class="paper-heading"><h2 id="title">Treep document</h2><span id="state">Loading…</span></div>
     <div id="editor"></div></section>
-  <section class="source-panel"><h2>Treep source</h2><p class="hint">Preview updates as you edit. Paste source here and choose Read source to load it.</p>
+  <section class="source-panel"><h2 id="source-title">Treep source</h2><p class="hint">Preview updates as you edit. Editor-only text values are preserved; substitution before Treep processing is deferred.</p>
     <textarea id="source" aria-label="Treep source" spellcheck="false"></textarea>
     <div class="source-actions"><button id="read">Read source</button><button id="validate">Validate with Treep</button></div>
     <p id="message" role="status"></p></section></main>`;
@@ -40,6 +41,7 @@ let editor: ReturnType<typeof createTreepEditor>;
 let view: EditorView | undefined;
 let snapshot: Snapshot;
 let validSource: string | null = null;
+let editorOnly = 0;
 let busy = false;
 
 function message(text: string, error = false) {
@@ -71,13 +73,13 @@ function refresh() {
   const parentConcept = container && conceptFor(container.node);
   const oldNewRole = newRole.value;
   newRole.replaceChildren(option("", container?.node.type.name === "treep_list" ? "List item" : "Unassigned"));
-  for (const feature of parentConcept?.features.filter(f => !f.editor) ?? []) newRole.appendChild(option(feature.name, `${feature.name} · ${feature.kind}`));
+  for (const feature of parentConcept ? orderedFeatures(parentConcept).filter(f => f.editor?.widget !== "checkbox") : []) newRole.appendChild(option(feature.name, `${feature.name} · ${feature.kind}`));
   if ([...newRole.options].some(o => o.value === oldNewRole)) newRole.value = oldNewRole;
   role.replaceChildren(option("", "Unassigned / root"));
   if (location) {
     const $pos = view.state.doc.resolve(location.pos);
     const owner = conceptFor($pos.parent);
-    for (const feature of owner?.features.filter(f => !f.editor) ?? []) role.appendChild(option(feature.name, feature.name));
+    for (const feature of owner ? orderedFeatures(owner).filter(f => f.editor?.widget !== "checkbox") : []) role.appendChild(option(feature.name, feature.name));
     role.value = location.node.attrs.role ?? "";
   }
   role.disabled = !location;
@@ -96,14 +98,18 @@ function refresh() {
   try {
     const result = treepSource(view.state.doc, editor.concepts);
     validSource = result.source;
+    editorOnly = result.editorOnly;
     if (document.activeElement !== source) source.value = result.source;
-    $("state").textContent = result.prose ? "Includes document prose" : "Source ready";
-    message(result.prose ? "Prose is retained in Save document; source export includes semantic values only." : "Read and validate use Treep’s reader without evaluating code.");
+    $("source-title").textContent = editorOnly ? "Treep editor source" : "Treep source";
+    $("download").textContent = editorOnly ? "Export editor source" : "Export .treep";
+    $("state").textContent = editorOnly ? "Editor text values" : result.prose ? "Includes document prose" : "Source ready";
+    message(editorOnly ? `${editorOnly} editor-only text value(s). Save document preserves all text; substitution before Treep processing is deferred.` + (result.prose ? " Editor source omits unmarked prose." : "")
+      : result.prose ? "Prose is retained in Save document; source export includes semantic values only." : "Read and validate use Treep’s reader without evaluating code.");
   } catch (error) {
-    validSource = null; $("state").textContent = "Needs a feature assignment"; message(String(error), true);
+    validSource = null; $("state").textContent = String(error).includes("Parse error") ? "Parse error" : "Needs a feature assignment"; message(String(error), true);
   }
   $<HTMLButtonElement>("download").disabled = validSource === null;
-  $<HTMLButtonElement>("validate").disabled = validSource === null;
+  $<HTMLButtonElement>("validate").disabled = validSource === null || editorOnly > 0;
 }
 function load(data: Snapshot, title: string, docJSON?: unknown) {
   const next = createTreepEditor(data);
@@ -117,7 +123,12 @@ function load(data: Snapshot, title: string, docJSON?: unknown) {
     dispatchTransaction(transaction) { view!.updateState(view!.state.apply(transaction)); refresh(); },
   });
   kind.replaceChildren(option("treep_literal", "Literal / string"), option("treep_list", "List"));
-  for (const concept of editor.concepts.values()) kind.appendChild(option(nodeKey(concept.key), concept.key));
+  for (const concept of editor.concepts.values()) {
+    if (concept.key === "editor:text-value") continue;
+    const item = option(concept.editor?.syntax ? TEXT_VALUE_NODE : nodeKey(concept.key), concept.editor?.label ?? concept.key);
+    if (concept.editor?.syntax) { item.dataset.syntax = concept.editor.syntax; item.dataset.target = concept.key; }
+    kind.appendChild(item);
+  }
   $("title").textContent = title; refresh();
 }
 async function request(path: string, text?: string): Promise<Snapshot> {
@@ -142,7 +153,7 @@ $("read").onclick = () => void task(async () => load(await request("read", sourc
 $("validate").onclick = () => void task(async () => {
   await request("read", validSource!); $("state").textContent = "Validated"; message("Treep read the exported source successfully. Code was not executed.");
 });
-$("download").onclick = () => { if (validSource !== null) download("document.treep", validSource, "text/plain"); };
+$("download").onclick = () => { if (validSource !== null) download(editorOnly ? "document.editor.treep" : "document.treep", validSource, "text/plain"); };
 $("save").onclick = () => {
   if (view) download("document.treep.json", JSON.stringify({ format: "treep-rich-document-1", snapshot: { ...snapshot, forms: [] }, doc: view.state.doc.toJSON() }, null, 2), "application/json");
 };
@@ -170,7 +181,8 @@ function insert(prose = false) {
   if (!view) return;
   const container = $<HTMLSelectElement>("insert-location").value === "root" ? null : parentContainer();
   const type = editor.schema.nodes[prose ? TEXT_BLOCK : kind.value];
-  const attrs = { role: container ? newRole.value || null : null };
+  const attrs = { role: container ? newRole.value || null : null,
+    ...(kind.selectedOptions[0]?.dataset.syntax ? { syntax: kind.selectedOptions[0].dataset.syntax, target: kind.selectedOptions[0].dataset.target } : {}) };
   const blockKind = editor.registry.blockKind(type.name);
   const node = type.createAndFill(attrs, blockKind?.defaultContent(editor.schema)); if (!node) return;
   const pos = container ? container.pos + container.node.nodeSize - 1 : view.state.doc.content.size;

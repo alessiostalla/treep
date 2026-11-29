@@ -4,8 +4,9 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { EditorState } from "prosemirror-state";
 import { history, undo } from "prosemirror-history";
-import { booleanPropertyKey, createTreepEditor, nodeKey, treepSource, readSavedDocument } from "../src/model";
+import { booleanPropertyKey, createTreepEditor, nodeKey, orderedFeatures, treepSource, readSavedDocument } from "../src/model";
 import type { Snapshot } from "../src/model";
+import { TEXT_VALUE_NODE, textValueError } from "../src/textValue";
 
 const bridge = fileURLToPath(new URL("../bridge.lisp", import.meta.url));
 function read(source?: string): Snapshot {
@@ -17,12 +18,29 @@ function roundtrip(source?: string) {
   const initial = read(source);
   const editor = createTreepEditor(initial);
   const output = treepSource(editor.doc, editor.concepts);
-  const reread = read(output.source);
-  expect(reread.forms).toEqual(initial.forms);
+  const reopened = readSavedDocument(editor.doc.toJSON(), editor.schema, editor.concepts);
+  expect(treepSource(reopened, editor.concepts).source).toBe(output.source);
+  // Editor-only text nodes await substitution; do not process declarations
+  // containing them. Ordinary source without text nodes still round-trips.
+  if (!output.editorOnly) expect(read(output.source).forms).toEqual(initial.forms);
   return { initial, editor, output };
 }
 
-describe("Treep native reader → rich document → source → native reader", () => {
+describe("Treep reader, rich documents, and preserved editor source", () => {
+  it("uses annotation labels for display while keeping concept identity and source names", () => {
+    const snapshot = read('(define-language name:"demo")');
+    const editor = createTreepEditor(snapshot);
+    const concept = editor.concepts.get("treep:define-language")!;
+    const node = editor.doc.firstChild!;
+    expect(concept.name).toBe("define-language");
+    expect(concept.editor?.label).toBe("Language");
+    expect(editor.registry.blockKind(node.type.name)!.title).toBe("Language");
+    expect(editor.registry.blockKind(node.type.name)!.label(node, { state: EditorState.create({ doc: editor.doc }), registry: editor.registry }).text).toBe("Language");
+    expect(treepSource(editor.doc, editor.concepts).source).toMatch(/^\(define-language/);
+    const custom = roundtrip('(define-language name:"demo" concepts:[@(editor:block-label text:"Item") (concept name:"item")]) (language name:"demo") (item)');
+    expect(custom.editor.concepts.get("demo:item")?.editor?.label).toBe("Item");
+    expect(custom.output.source).toContain("(demo:item");
+  });
   it("reflects the running core, including bootstrapped features, and reads its projection", () => {
     const { initial } = roundtrip();
     expect(initial.concepts.find(c => c.key === "treep:concept")?.features.map(f => f.name)).toContain("superconcepts");
@@ -52,12 +70,13 @@ describe("Treep native reader → rich document → source → native reader", (
     expect(owner.firstChild!.attrs.role).toBe("other");
     expect(owner.firstChild!.type.name).toBe("treep_literal");
     const block = editor.registry.blockKind(owner.type.name)!;
-    expect(block.booleanProperties).toEqual([{ attribute: key, label: "Enabled" }]);
+    expect(block.booleanProperties.map(({ attribute, label }) => ({ attribute, label }))).toEqual([{ attribute: key, label: "Enabled" }]);
     expect(block.insertMenu(owner, { state: EditorState.create({ doc: editor.doc }), registry: editor.registry }).some(o => o.attrs?.role === "enabled")).toBe(false);
     let state = EditorState.create({ doc: editor.doc, plugins: [history()] });
     const pos = editor.doc.child(0).nodeSize + editor.doc.child(1).nodeSize;
     state = state.apply(state.tr.setNodeMarkup(pos, undefined, { ...owner.attrs, [key]: true }));
-    expect(read(treepSource(state.doc, editor.concepts).source).forms[2]).toEqual(read(language + '(settings enabled:#t other:#f)').forms[2]);
+    expect(treepSource(state.doc, editor.concepts).source).toContain('enabled:#t');
+    expect(state.doc.child(2).attrs[key]).toBe(true);
     expect(editor.schema.nodeFromJSON(state.doc.toJSON()).eq(state.doc)).toBe(true);
     expect(undo(state, tr => { state = state.apply(tr); })).toBe(true);
     expect(state.doc.eq(editor.doc)).toBe(true);
@@ -74,6 +93,69 @@ describe("Treep native reader → rich document → source → native reader", (
     const bad = read(source.replace('(derived enabled:#t)', '(derived enabled:"yes")'));
     expect(() => createTreepEditor(bad)).toThrow("requires #t or #f");
     expect(() => read('(define-language name:"bad" concepts:[(concept name:"item" features:[@(editor:checkbox) (containment name:"child")])])')).toThrow();
+  });
+  it("keeps inherited features first and positions controls in declaration order with optional overrides", () => {
+    const language = '(define-language name:"demo" concepts:[(concept name:"base" features:[(attribute name:"name") @(editor:checkbox) (attribute name:"enabled")]) (concept name:"child" superconcepts:[(ref path:~base)] features:[(attribute name:"value") @(editor:checkbox) (attribute name:"archived")])]) (language name:"demo") ';
+    const { editor } = roundtrip(language + '(child archived:#f value:42 enabled:#t name:"hello")');
+    const concept = editor.concepts.get("demo:child")!;
+    expect(concept.features.map(f => f.name)).toEqual(["annotations", "name", "enabled", "value", "archived"]);
+    const owner = editor.doc.child(2);
+    const controls = editor.registry.blockKind(owner.type.name)!.booleanProperties;
+    expect(controls.map(control => control.beforeChild!(owner))).toEqual([1, 2]);
+    expect(owner.firstChild!.textContent).toBe("hello");
+    expect(owner.child(1).attrs.role).toBe("value");
+    const override = language.replace('(concept name:"child"', '@(editor:feature-order names:["archived" "value" "name" "enabled"]) (concept name:"child"');
+    const customized = roundtrip(override + '(child enabled:#t name:"hello" value:42 archived:#f)');
+    const child = customized.editor.doc.child(2);
+    expect(orderedFeatures(customized.editor.concepts.get("demo:child")!).map(f => f.name)).toEqual(["archived", "value", "name", "enabled", "annotations"]);
+    expect(child.firstChild!.attrs.role).toBe("value");
+    expect(customized.editor.registry.blockKind(child.type.name)!.booleanProperties.map(p => p.beforeChild!(child))).toEqual([0, 2]);
+  });
+  it("does not project absent max or nil as false", () => {
+    const { initial, editor, output } = roundtrip('(multiplicity min:0) (constant value:#f)');
+    const multiplicity = initial.forms[0];
+    expect(multiplicity.kind).toBe("form");
+    if (multiplicity.kind !== "form") throw new Error("Expected a form");
+    expect(multiplicity.features.map(f => f.name)).toEqual(["min"]);
+    expect(output.source).not.toContain("max:");
+    expect(output.source).toContain("value:#f");
+    expect(editor.doc.child(0).childCount).toBe(1);
+  });
+  it("projects multiplicity syntax into editor-only text values and preserves the exact text", () => {
+    const initial = read('(multiplicity min:0 max:1) (multiplicity min:1 max:1) (multiplicity min:0) (multiplicity min:2 max:5) (multiplicity min:3)');
+    const editor = createTreepEditor(initial);
+    expect(Array.from({ length: editor.doc.childCount }, (_, i) => editor.doc.child(i).textContent)).toEqual(["optional", "mandatory", "multiple", "{2, 5}", "3+"]);
+    expect(editor.doc.firstChild!.type.name).toBe(TEXT_VALUE_NODE);
+    expect(editor.doc.firstChild!.attrs.original).toEqual(initial.forms[0]);
+    const edited = editor.doc.firstChild!.type.create(editor.doc.firstChild!.attrs, editor.schema.text(" { 2, 9 } "));
+    const doc = editor.schema.nodes.doc.create(null, edited);
+    const saved = readSavedDocument(doc.toJSON(), editor.schema, editor.concepts);
+    expect(saved.firstChild!.textContent).toBe(" { 2, 9 } ");
+    const output = treepSource(saved, editor.concepts);
+    expect(output.editorOnly).toBe(1);
+    expect(output.source).toContain('(editor:text-value');
+    expect(output.source).toContain('text:" { 2, 9 } "');
+    const reread = read(output.source);
+    expect(reread.forms[0].kind === "form" && reread.forms[0].concept).toBe("editor:text-value");
+    expect(createTreepEditor(reread).doc.firstChild!.textContent).toBe(" { 2, 9 } ");
+  });
+  it("flags invalid multiplicity text without losing it or replacing it with a valid value", () => {
+    const editor = createTreepEditor(read('(attribute name:"item" multiplicity:(multiplicity min:0 max:1))'));
+    const owner = editor.doc.firstChild!;
+    const value = owner.child(1);
+    expect(value.type.name).toBe(TEXT_VALUE_NODE);
+    const invalid = value.type.create(value.attrs, editor.schema.text("sometimes"));
+    const changed = owner.type.create(owner.attrs, [owner.child(0), invalid]);
+    const doc = editor.schema.nodes.doc.create(null, changed);
+    const restored = readSavedDocument(doc.toJSON(), editor.schema, editor.concepts);
+    expect(restored.firstChild!.child(1).textContent).toBe("sometimes");
+    expect(textValueError("multiplicity", "sometimes")).not.toBe(null);
+    expect(() => treepSource(restored, editor.concepts)).toThrow("Parse error");
+    const malformed = createTreepEditor(read('(multiplicity min:3 max:2)'));
+    expect(malformed.doc.firstChild!.textContent).toBe("{3, 2}");
+    expect(() => treepSource(malformed.doc, malformed.concepts)).toThrow("Parse error");
+    const valid = treepSource(editor.doc, editor.concepts);
+    expect(createTreepEditor(read(valid.source)).doc.firstChild!.child(1).textContent).toBe("optional");
   });
   it("keeps prose in saved documents and leaves it out of source", () => {
     const { editor } = roundtrip('(binding name:"greeting" value:"hello")');

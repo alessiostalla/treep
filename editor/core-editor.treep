@@ -1,4 +1,12 @@
+@(editor:block-label text:"Language")
+(concept name:"define-language")
+
+@(editor:text-syntax name:"multiplicity")
+(concept name:"multiplicity")
+
 (concept name:"feature" features:[
+  @(editor:text-syntax name:"multiplicity")
+  (containment name:"multiplicity")
   @(editor:checkbox label:"Computed")
   (attribute name:"computed")
 ])

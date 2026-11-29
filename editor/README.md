@@ -45,7 +45,7 @@ Compiled Lisp artifacts go into the operating system's temporary directory.
   block. Other literals retain Treep syntax; uncheck **String value** when
   entering a number or path such as `~node:label`.
 - Boolean properties annotated with `editor:checkbox` appear directly on their
-  owning block. Toggling a checkbox updates that block's attribute and the
+  owning block in feature order. Toggling a checkbox updates that block's attribute and the
   generated source, with undo/redo support. Unannotated values use normal
   literal editing; presentation is never inferred from `#f` alone.
 - Insert nested blocks using **Block type**, **Assign to feature**, and
@@ -66,6 +66,14 @@ languages become available to subsequent `(language name:"…")` directives in
 that document; the editor's reading context keeps core concepts available too.
 After changing language definitions, use **Read source** to rebuild the palette
 from those definitions.
+
+## Display names
+
+Apply `@(editor:block-label text:"Language")` to a concept definition to give
+its blocks and menu entries an editor-only name. The core editor description
+in `core-editor.treep` uses this annotation for `define-language`. It appears
+as **Language** in the editor; its concept identity and exported source syntax
+remain `define-language`.
 
 ## Language-defined checkboxes
 
@@ -88,6 +96,87 @@ name. It is inherited with the feature. Checkbox annotations on containments,
 references, or multiple-valued attributes are rejected. Annotated values must
 be `#t` or `#f`; missing values remain absent until edited. False is preserved
 explicitly. See `examples/checkbox-properties.treep` for a complete example.
+
+Absent Boolean properties have an indeterminate checkbox, explicit `#f` is
+unchecked, and `#t` is checked. `#f` reads as `treep:f`, not Lisp `nil`.
+Nil-valued single features are omitted rather than rendered as false. In
+particular, an unbounded multiplicity's absent `max` is no longer shown as `#f`.
+
+## Multiplicity text values
+
+Multiplicity uses editor-only text nodes selected by `editor:text-syntax`.
+The core editor descriptions apply it to the `multiplicity` concept and the
+inherited `feature.multiplicity` containment:
+
+```text
+@(editor:text-syntax name:"multiplicity")
+(concept name:"multiplicity")
+```
+
+| Bounds | Editor text |
+| --- | --- |
+| `(0, 1)` | `optional` |
+| `(1, 1)` | `mandatory` |
+| `(0, nil)` | `multiple` |
+| `(m, n)` with finite `n` | `{m, n}` |
+| `(m, nil)` otherwise | `m+` |
+
+Bounds must be nonnegative integers, with a finite maximum at least the minimum.
+The parser accepts surrounding whitespace, whitespace within braces, and
+arbitrary-sized integers without rounding. Keywords are lowercase. Empty text,
+`nil`, `#f`, fractions, negative bounds, reversed ranges, trailing junk, and
+other forms are parse errors. An omitted optional feature remains absent;
+an existing text value with empty content is an error. Delete the value block
+to remove an optional feature.
+
+Type directly in the multiplicity text block. Errors are shown on the block
+and in the source status; invalid text remains editable and is retained by
+**Save document**. Use `examples/multiplicity.treep` to try all display forms.
+
+The document stores the exact text in a `treep_text_value` editor node.
+**Export editor source** writes an `editor:text-value` Treep node with `syntax`,
+`text`, `target`, and the retained `original` source value. For example:
+
+```text
+(editor:text-value syntax:"multiplicity" text:"optional"
+  target:"treep:multiplicity" original:(multiplicity min:0 max:1))
+```
+
+`text` is authoritative editor input; `original` is retained data, not a
+substituted or updated semantic value. No Treep evaluation or tree-substitution
+pass has been implemented. **Validate with Treep** is disabled while editor-only
+text values are present, and parse errors disable source export. Rich-document
+JSON remains the complete save/reopen format, including invalid input and prose.
+Editor source containing placeholders inside language definitions cannot yet be
+processed to rebuild a language; reopen the rich-document JSON in that case.
+Simple editor text values can be read back as editor nodes without substitution.
+
+## Feature order
+
+Default order is inherited features first, followed by each concept's declared
+features in definition order. Repeated or overridden inherited features keep
+their existing position. Multiple inheritance visits bases left to right and
+includes each inherited feature once. Bootstrapped Lisp concepts use direct
+CLOS slot declaration order when no complete Treep definition is available.
+Checkboxes use that same order among text and nested features; their values
+remain attributes on the owner, not separate document blocks.
+
+Attach a concept-level annotation to override presentation order:
+
+```text
+@(editor:feature-order names:["computed" "name"])
+(concept name:"item" features:[
+  (attribute name:"name")
+  @(editor:checkbox label:"Computed")
+  (attribute name:"computed")
+])
+```
+
+Listed features appear first in the specified order; unlisted features retain
+their default order afterward. Names must identify distinct effective features
+of that concept, including inherited ones. This changes editor presentation;
+source export retains the definition's feature order. Free prose remains
+document content rather than a language feature.
 
 `lisp/src/annotations.lisp` owns the annotation concept and its separate
 `editor` language. `core-editor.treep` adds editor descriptions for bootstrapped
@@ -127,7 +216,7 @@ completeness. Keep rich-document JSON to retain prose and semantic marks.
 ## Verify
 
 ```sh
-pnpm test   # native Treep reader → rich document → source → native reader
+pnpm test   # syntax, native reading, document persistence, and editor source
 pnpm build # TypeScript + Vite
 ```
 

@@ -27,3 +27,7 @@ textarea { width: 100%; min-height: 62vh; resize: vertical; font: 12px/1.65 ui-m
 .source-actions { display: flex; gap: 8px; margin-top: 10px; } #message { font-size: 12px; overflow-wrap: anywhere; } .error { color: #a52c20; }
 @media (max-width: 1050px) { main { grid-template-columns: 180px 1fr; } .source-panel { grid-column: 2; position: static; } header { align-items: flex-start; flex-direction: column; } }
 @media (max-width: 650px) { main { display: block; padding: 12px; } aside { position: static; margin-bottom: 20px; } .source-panel { margin-top: 24px; } }
+
+.rce-block__label.treep-text-error-label { color: #a52c20; background: #fff0ed; white-space: normal; width: auto; }
+.rce-block:has(> .treep-text-error-label) { border-color: #c45242; background: #fff9f6; }
+.rce-block[data-block-kind="treep_text_value"] > .rce-block__content { font-family: ui-monospace, monospace; }
