@@ -36,6 +36,8 @@
     (is (equal "Enabled" (gethash "label" (gethash "editor" feature))))))
 
 (deftest test-text-values ()
+  (is (null (treep:lookup-concept "inline-value" treep:*treep*)))
+  (is (treep:lookup-concept "inline-value" treep/rich-code:*editor-language*))
   (is (null (treep:lookup-concept "text-value" treep:*treep*)))
   (is (treep:lookup-concept "text-value" treep/rich-code:*editor-language*))
   (let* ((snapshot (treep/rich-code:document-snapshot

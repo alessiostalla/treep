@@ -1,7 +1,7 @@
 (defpackage #:treep/rich-code
   (:use #:cl)
   (:export #:document-snapshot #:core-snapshot #:checkbox #:block-label #:feature-order
-           #:text-syntax #:text-value #:*editor-language*))
+           #:text-syntax #:text-value #:inline-value #:*editor-language*))
 (in-package #:treep/rich-code)
 
 ;; Presentation concepts belong to this optional module, never to TREEP:*TREEP*.
@@ -24,6 +24,9 @@
 
 (treep::defconcept text-syntax (treep::annotation)
   ((name :initarg :name :reader text-syntax-name :feature-name "name" :kind :attribute :type string))
+  (:language *editor-language*))
+
+(treep::defconcept inline-value (treep::annotation) ()
   (:language *editor-language*))
 
 ;; Raw editor text is data. A future processing pass can replace this node;

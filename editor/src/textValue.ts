@@ -1,9 +1,11 @@
 import { BlockKind } from "@rich-code/core";
+import type { ParseResult } from "@rich-code/core";
 import type { Node as PMNode } from "prosemirror-model";
 import type { Value } from "./model";
 import { formatMultiplicity, parseMultiplicity } from "./multiplicity";
 
 export const TEXT_VALUE_NODE = "treep_text_value";
+export const INLINE_TEXT_VALUE_NODE = "treep_inline_text_value";
 export const quoteText = (text: string) => `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 export const unquoteText = (text: string) => text.slice(1, -1).replace(/\\(.)/gs, "$1");
 
@@ -27,31 +29,42 @@ export function formatTextValue(syntax: string, original: Value): string {
   catch { return maximum === null ? `${minimum}+` : `{${minimum}, ${maximum}}`; }
 }
 
+/** Treep owns the syntax rules; rich-code-editor owns diagnostic rendering. */
+export function parseTextValue(syntax: string, text: string): ParseResult {
+  if (syntax !== "multiplicity") return { ok: false, error: `Unknown editor syntax: ${syntax}` };
+  return parseMultiplicity(text);
+}
+
 export function textValueError(syntax: string, text: string): string | null {
-  if (syntax !== "multiplicity") return `Unknown editor syntax: ${syntax}`;
-  const result = parseMultiplicity(text);
+  const result = parseTextValue(syntax, text);
   return result.ok ? null : result.error;
 }
 
 export class TextValueBlock extends BlockKind {
-  readonly name = TEXT_VALUE_NODE;
+  readonly name: string = TEXT_VALUE_NODE;
   title = "Editor text value";
   content = "inline*";
   attrs = {
     role: { default: null }, syntax: { default: "multiplicity" },
     target: { default: "treep:multiplicity" }, original: { default: null },
   };
+  parse(text: string, node: PMNode) { return parseTextValue(node.attrs.syntax, text); }
   label(node: PMNode) {
-    const error = textValueError(node.attrs.syntax, node.textContent);
-    return error
-      ? { text: `${node.attrs.role ?? node.attrs.syntax} · Parse error: ${error}`, className: "treep-text-error-label" }
-      : { text: node.attrs.role ?? node.attrs.syntax, title: "Editor-only text value; Treep substitution is deferred." };
+    return { text: node.attrs.role ?? node.attrs.syntax };
   }
   extract(node: PMNode) {
     return { concept: "editor:text-value", syntax: node.attrs.syntax, text: node.textContent,
       target: node.attrs.target, original: node.attrs.original,
       error: textValueError(node.attrs.syntax, node.textContent) };
   }
+}
+
+/** A feature value edited directly in its owner's text, without a value block. */
+export class InlineTextValue extends TextValueBlock {
+  readonly name = INLINE_TEXT_VALUE_NODE;
+  inline = true;
+  chromeVisibleByDefault = true;
+  label(node: PMNode) { return { text: `${node.attrs.role ?? node.attrs.syntax}: ` }; }
 }
 
 export function textValueSource(node: PMNode): string {

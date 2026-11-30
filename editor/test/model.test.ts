@@ -6,7 +6,7 @@ import { EditorState } from "prosemirror-state";
 import { history, undo } from "prosemirror-history";
 import { booleanPropertyKey, createTreepEditor, nodeKey, orderedFeatures, treepSource, readSavedDocument } from "../src/model";
 import type { Snapshot } from "../src/model";
-import { TEXT_VALUE_NODE, textValueError } from "../src/textValue";
+import { TEXT_VALUE_NODE, INLINE_TEXT_VALUE_NODE, textValueError } from "../src/textValue";
 
 const bridge = fileURLToPath(new URL("../bridge.lisp", import.meta.url));
 function read(source?: string): Snapshot {
@@ -70,7 +70,7 @@ describe("Treep reader, rich documents, and preserved editor source", () => {
     expect(owner.firstChild!.attrs.role).toBe("other");
     expect(owner.firstChild!.type.name).toBe("treep_literal");
     const block = editor.registry.blockKind(owner.type.name)!;
-    expect(block.booleanProperties.map(({ attribute, label }) => ({ attribute, label }))).toEqual([{ attribute: key, label: "Enabled" }]);
+    expect(block.attrs[key]).toEqual({ type: "boolean", default: null, label: "Enabled" });
     expect(block.insertMenu(owner, { state: EditorState.create({ doc: editor.doc }), registry: editor.registry }).some(o => o.attrs?.role === "enabled")).toBe(false);
     let state = EditorState.create({ doc: editor.doc, plugins: [history()] });
     const pos = editor.doc.child(0).nodeSize + editor.doc.child(1).nodeSize;
@@ -100,8 +100,8 @@ describe("Treep reader, rich documents, and preserved editor source", () => {
     const concept = editor.concepts.get("demo:child")!;
     expect(concept.features.map(f => f.name)).toEqual(["annotations", "name", "enabled", "value", "archived"]);
     const owner = editor.doc.child(2);
-    const controls = editor.registry.blockKind(owner.type.name)!.booleanProperties;
-    expect(controls.map(control => control.beforeChild!(owner))).toEqual([1, 2]);
+    const controls = Object.entries(editor.registry.blockKind(owner.type.name)!.attrs).filter(([, spec]) => spec.type === "boolean");
+    expect(controls.map(([name]) => name)).toEqual([booleanPropertyKey("enabled"), booleanPropertyKey("archived")]);
     expect(owner.firstChild!.textContent).toBe("hello");
     expect(owner.child(1).attrs.role).toBe("value");
     const override = language.replace('(concept name:"child"', '@(editor:feature-order names:["archived" "value" "name" "enabled"]) (concept name:"child"');
@@ -109,7 +109,7 @@ describe("Treep reader, rich documents, and preserved editor source", () => {
     const child = customized.editor.doc.child(2);
     expect(orderedFeatures(customized.editor.concepts.get("demo:child")!).map(f => f.name)).toEqual(["archived", "value", "name", "enabled", "annotations"]);
     expect(child.firstChild!.attrs.role).toBe("value");
-    expect(customized.editor.registry.blockKind(child.type.name)!.booleanProperties.map(p => p.beforeChild!(child))).toEqual([0, 2]);
+    expect(Object.entries(customized.editor.registry.blockKind(child.type.name)!.attrs).filter(([, spec]) => spec.type === "boolean").map(([name]) => name)).toEqual([booleanPropertyKey("archived"), booleanPropertyKey("enabled")]);
   });
   it("does not project absent max or nil as false", () => {
     const { initial, editor, output } = roundtrip('(multiplicity min:0) (constant value:#f)');
@@ -139,13 +139,43 @@ describe("Treep reader, rich documents, and preserved editor source", () => {
     expect(reread.forms[0].kind === "form" && reread.forms[0].concept).toBe("editor:text-value");
     expect(createTreepEditor(reread).doc.firstChild!.textContent).toBe(" { 2, 9 } ");
   });
+  it("uses inherited inline annotations while leaving unannotated text values as blocks", () => {
+    const source = '(define-language name:"demo" concepts:[(concept name:"base" features:[@(editor:inline-value) @(editor:text-syntax name:"multiplicity") (containment name:"compact") @(editor:text-syntax name:"multiplicity") (containment name:"expanded")]) (concept name:"child" superconcepts:[(ref path:~base)])]) (language name:"demo") (child compact:(multiplicity min:0 max:1) expanded:(multiplicity min:1 max:1)) (child)';
+    const editor = createTreepEditor(read(source));
+    const owner = editor.doc.child(2);
+    expect(owner.child(0).type.name).toBe("textBlock");
+    const inline = owner.child(0).firstChild!;
+    expect(inline.type.name).toBe(INLINE_TEXT_VALUE_NODE);
+    expect(inline.attrs.role).toBe("compact");
+    expect(owner.child(1).type.name).toBe(TEXT_VALUE_NODE);
+    expect(editor.doc.child(3).textContent).toBe("");
+    let position = 0;
+    editor.doc.descendants((node, pos) => { if (node === inline) position = pos; });
+    let state = EditorState.create({ doc: editor.doc, plugins: [history()] });
+    state = state.apply(state.tr.insertText(" { 2, 8 } ", position + 1, position + inline.nodeSize - 1));
+    expect(state.doc.nodeAt(position)!.textContent).toBe(" { 2, 8 } ");
+    const reopened = readSavedDocument(state.doc.toJSON(), editor.schema, editor.concepts);
+    expect(reopened.eq(state.doc)).toBe(true);
+    expect(treepSource(reopened, editor.concepts).source).toContain('text:" { 2, 8 } "');
+    expect(treepSource(reopened, editor.concepts).prose).toBe(0);
+    expect(undo(state, tr => { state = state.apply(tr); })).toBe(true);
+    expect(state.doc.eq(editor.doc)).toBe(true);
+    const legacy = owner.type.create(owner.attrs, [
+      editor.schema.nodes[TEXT_VALUE_NODE].create(inline.attrs, inline.content), owner.child(1),
+    ]);
+    const upgraded = readSavedDocument(editor.schema.nodes.doc.create(null, legacy).toJSON(), editor.schema, editor.concepts);
+    expect(upgraded.firstChild!.child(0).firstChild!.type.name).toBe(INLINE_TEXT_VALUE_NODE);
+    expect(upgraded.firstChild!.child(1).type.name).toBe(TEXT_VALUE_NODE);
+    expect(() => read('(define-language name:"bad" concepts:[(concept name:"item" features:[@(editor:inline-value) (attribute name:"value")])])')).toThrow();
+  });
   it("flags invalid multiplicity text without losing it or replacing it with a valid value", () => {
     const editor = createTreepEditor(read('(attribute name:"item" multiplicity:(multiplicity min:0 max:1))'));
     const owner = editor.doc.firstChild!;
-    const value = owner.child(1);
-    expect(value.type.name).toBe(TEXT_VALUE_NODE);
+    const value = owner.child(1).firstChild!;
+    expect(value.type.name).toBe(INLINE_TEXT_VALUE_NODE);
+    expect(value.isInline).toBe(true);
     const invalid = value.type.create(value.attrs, editor.schema.text("sometimes"));
-    const changed = owner.type.create(owner.attrs, [owner.child(0), invalid]);
+    const changed = owner.type.create(owner.attrs, [owner.child(0), editor.schema.nodes.textBlock.create(null, invalid)]);
     const doc = editor.schema.nodes.doc.create(null, changed);
     const restored = readSavedDocument(doc.toJSON(), editor.schema, editor.concepts);
     expect(restored.firstChild!.child(1).textContent).toBe("sometimes");

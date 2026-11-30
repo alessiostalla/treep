@@ -1,7 +1,7 @@
+import type { ParseResult } from "@rich-code/core";
+
 export interface Multiplicity { min: bigint; max: bigint | null }
-export type MultiplicityParseResult =
-  | { ok: true; value: Multiplicity }
-  | { ok: false; error: string };
+export type MultiplicityParseResult = ParseResult<Multiplicity>;
 
 const grammar = 'Expected optional, mandatory, multiple, {m, n}, or m+ (nonnegative integer bounds).';
 

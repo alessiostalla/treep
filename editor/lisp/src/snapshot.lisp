@@ -104,6 +104,9 @@
              (loop for slot in (persistent-features class)
                    for annotation = (checkbox-annotation class (treep:feature-name slot))
                    for syntax = (checked-syntax-name (feature-editor-annotation class (treep:feature-name slot) 'text-syntax))
+                   for inline = (feature-editor-annotation class (treep:feature-name slot) 'inline-value)
+                   do (when (and inline (not syntax))
+                        (error "Inline value requires text syntax: ~A" (treep:feature-name slot)))
                    do (when (and annotation (or (multiple-p slot)
                                                 (not (eq (treep::feature-kind slot) :attribute))))
                         (error "Checkbox requires a single attribute: ~A" (treep:feature-name slot)))
@@ -115,7 +118,8 @@
                                    "min" (or (car (bounds slot)) 0)
                                    "max" (cdr (bounds slot))
                                    "multiple" (multiple-p slot)
-                                   "editor" (cond (syntax (object "widget" "text-syntax" "syntax" syntax))
+                                   "editor" (cond (syntax (object "widget" "text-syntax" "syntax" syntax
+                                                                  "inline" (not (null inline))))
                                                   (annotation (object "widget" "checkbox"
                                                       "label" (or (checkbox-label annotation)
                                                                   (treep:feature-name slot)))))))))))
@@ -216,10 +220,13 @@
           for reflected in definitions
           for class = (treep::ensure-concept-implementation definition) do
             (loop for feature in (treep:features reflected)
-                  for annotation = (feature-editor-annotation class (treep:feature-name feature) 'text-syntax)
-                  when annotation do
-                    (treep:set-feature feature "annotations"
-                                       (append (treep:form-annotations feature)
-                                               (list (make-instance 'text-syntax :name (text-syntax-name annotation)))))))
+                  do (dolist (type '(text-syntax inline-value))
+                       (let ((annotation (feature-editor-annotation class (treep:feature-name feature) type)))
+                         (when annotation
+                           (treep:set-feature feature "annotations"
+                                              (append (treep:form-annotations feature)
+                                                      (list (if (eq type 'text-syntax)
+                                                                (make-instance 'text-syntax :name (text-syntax-name annotation))
+                                                                (make-instance 'inline-value))))))))))
     (treep:set-feature language "concepts" definitions)
     (snapshot (list language) (list treep:*treep* *editor-language*))))

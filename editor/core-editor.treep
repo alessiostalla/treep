@@ -6,6 +6,7 @@
 
 (concept name:"feature" features:[
   @(editor:text-syntax name:"multiplicity")
+  @(editor:inline-value)
   (containment name:"multiplicity")
   @(editor:checkbox label:"Computed")
   (attribute name:"computed")

@@ -1,9 +1,11 @@
-import { BlockKind, MarkKind, Registry, TEXT_BLOCK } from "@rich-code/core";
-import type { EditorContext, InsertOption } from "@rich-code/core";
+import { BlockKind, MarkKind, Registry, TEXT_BLOCK, applyMark } from "@rich-code/core";
+import type { AttrSpec, EditorContext, InsertOption } from "@rich-code/core";
 import type { Node as PMNode, Schema } from "prosemirror-model";
-import { TextValueBlock, TEXT_VALUE_NODE, formatTextValue, textValueSource, unquoteText } from "./textValue";
+import { NodeSelection, TextSelection } from "prosemirror-state";
+import type { Command } from "prosemirror-state";
+import { TextValueBlock, InlineTextValue, TEXT_VALUE_NODE, INLINE_TEXT_VALUE_NODE, formatTextValue, textValueSource, unquoteText } from "./textValue";
 
-export interface Feature { name: string; kind: string; min: number; max: number | null; multiple: boolean | null; editor?: { widget: "checkbox" | "text-syntax"; label?: string; syntax?: string } | null }
+export interface Feature { name: string; kind: string; min: number; max: number | null; multiple: boolean | null; editor?: { widget: "checkbox" | "text-syntax"; label?: string; syntax?: string; inline?: boolean | null } | null }
 export interface Concept { key: string; name: string; features: Feature[]; editor?: { label?: string | null; featureOrder?: string[] | null; syntax?: string | null } | null }
 export type Value =
   | { kind: "form"; concept: string; features: { name: string; value: Value }[] }
@@ -23,6 +25,10 @@ const markKey = (concept: string, feature: string) => nodeKey(`${concept}/${feat
 const quote = (text: string) => `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const roleAttrs = { role: { default: null } };
 
+export const isTextProperty = (feature: Feature) =>
+  (feature.kind === "attribute" && !feature.multiple && !feature.editor) ||
+  (feature.editor?.widget === "text-syntax" && !!feature.editor.inline);
+
 class PropertyMark extends MarkKind {
   readonly name: string;
   readonly title: string;
@@ -41,6 +47,7 @@ function childFeatures(node: PMNode, concept: Concept): string[] {
   if (node.type.name !== TEXT_BLOCK) return [];
   const result: string[] = [];
   node.forEach(inline => {
+    if (inline.type.name === INLINE_TEXT_VALUE_NODE && inline.attrs.role) result.push(inline.attrs.role);
     for (const feature of concept.features)
       if (inline.marks.some(mark => mark.type.name === markKey(concept.key, feature.name)))
         result.push(feature.name);
@@ -48,33 +55,89 @@ function childFeatures(node: PMNode, concept: Concept): string[] {
   return result;
 }
 
+function featureBoundary(node: PMNode, concept: Concept, feature: Feature): number {
+  const features = orderedFeatures(concept), rank = features.indexOf(feature);
+  for (let i = 0; i < node.childCount; i++) {
+    const names = childFeatures(node.child(i), concept);
+    if (!names.length && !node.child(i).textContent.trim()) return i;
+    if (names.some(name => features.findIndex(f => f.name === name) > rank)) return i;
+  }
+  return node.childCount;
+}
+
+/** Mark selected prose as a property, or create a field ready for typing. */
+export function insertTextProperty(concept: Concept, feature: Feature): Command {
+  return (state, dispatch, view) => {
+    if (!isTextProperty(feature)) return false;
+    const { selection, schema } = state, { $from, $to } = selection;
+    let owner: { node: PMNode; pos: number } | undefined;
+    if (selection instanceof NodeSelection && selection.node.type.name === nodeKey(concept.key))
+      owner = { node: selection.node, pos: selection.from };
+    else for (let depth = $from.depth; depth > 0; depth--) {
+      if ($from.node(depth).type.name === nodeKey(concept.key)) {
+        owner = { node: $from.node(depth), pos: $from.before(depth) }; break;
+      }
+    }
+    if (!owner) return false;
+    const parsed = feature.editor?.widget === "text-syntax";
+    if (parsed && Array.from({ length: owner.node.childCount }, (_, i) => owner!.node.child(i))
+      .some(child => childFeatures(child, concept).includes(feature.name))) return false;
+    const inProse = selection instanceof TextSelection && $from.sameParent($to) &&
+      $from.parent.type.name === TEXT_BLOCK && $from.node($from.depth - 1) === owner.node &&
+      !(parsed && selection.empty && $from.marks().some(mark =>
+        concept.features.some(f => mark.type.name === markKey(concept.key, f.name))));
+    if (inProse && !selection.empty) {
+      let textOnly = true;
+      $from.parent.nodesBetween($from.parentOffset, $to.parentOffset, node => { if (!node.isText) textOnly = false; });
+      if (!textOnly) return false;
+    }
+    if (inProse && !parsed) return applyMark(markKey(concept.key, feature.name))(state, dispatch, view);
+    const attrs = { role: feature.name, syntax: feature.editor?.syntax };
+    if (inProse && parsed) {
+      if (dispatch) {
+        const text = state.doc.textBetween(selection.from, selection.to, "");
+        const value = schema.nodes[INLINE_TEXT_VALUE_NODE].create(attrs, text ? schema.text(text) : undefined);
+        const tr = state.tr.replaceSelectionWith(value, false);
+        tr.setSelection(TextSelection.create(tr.doc, selection.from + 1 + text.length));
+        dispatch(tr.scrollIntoView());
+      }
+      return true;
+    }
+    let pos = owner.pos + 1;
+    const boundary = featureBoundary(owner.node, concept, feature);
+    for (let i = 0; i < boundary; i++) pos += owner.node.child(i).nodeSize;
+    const existing = boundary < owner.node.childCount ? owner.node.child(boundary) : null;
+    const empty = existing?.type.name === TEXT_BLOCK && existing.content.size === 0;
+    if (dispatch) {
+      const paragraph = schema.nodes[TEXT_BLOCK].create(null, parsed ? schema.nodes[INLINE_TEXT_VALUE_NODE].create(attrs) : undefined);
+      const tr = state.tr.replaceWith(pos, empty ? pos + existing!.nodeSize : pos, paragraph);
+      tr.setSelection(TextSelection.create(tr.doc, pos + (parsed ? 2 : 1)));
+      if (!parsed) tr.setStoredMarks([schema.marks[markKey(concept.key, feature.name)].create()]);
+      dispatch(tr.scrollIntoView());
+    }
+    return true;
+  };
+}
+
 class FormBlock extends BlockKind {
   readonly name: string;
-  attrs = roleAttrs;
+  attrs: Record<string, AttrSpec> = { ...roleAttrs };
   constructor(readonly concept: Concept) {
     super(); this.name = nodeKey(concept.key);
     this.title = concept.editor?.label ?? concept.name;
-    this.booleanProperties = checkboxFeatures(concept).map(feature => ({
-      attribute: booleanPropertyKey(feature.name), label: feature.editor!.label ?? feature.name,
-      beforeChild: (node: PMNode) => {
-        const features = orderedFeatures(concept);
-        const rank = features.indexOf(feature);
-        for (let i = 0; i < node.childCount; i++) {
-          const names = childFeatures(node.child(i), concept);
-          if (!names.length && !node.child(i).textContent.trim()) return i;
-          if (names.some(name => features.findIndex(f => f.name === name) > rank)) return i;
-        }
-        return node.childCount;
-      },
-    }));
+    for (const feature of checkboxFeatures(concept))
+      this.attrs[booleanPropertyKey(feature.name)] = {
+        type: "boolean", default: null, label: feature.editor!.label ?? feature.name,
+      };
   }
   label(node: PMNode) { return { text: `${node.attrs.role ? `${node.attrs.role} · ` : ""}${this.concept.editor?.label ?? this.concept.name}` }; }
   defaultContent(schema: Schema) { return [schema.nodes[TEXT_BLOCK].create()]; }
   insertMenu(): InsertOption[] {
     return orderedFeatures(this.concept).filter(f => f.editor?.widget !== "checkbox").map(feature => ({
-      kind: feature.editor?.widget === "text-syntax" ? TEXT_VALUE_NODE : feature.multiple ? "treep_list" : "treep_literal",
-      title: `${feature.name} · ${feature.kind}${feature.multiple ? " list" : ""}`,
+      kind: feature.editor?.widget === "text-syntax" ? (feature.editor.inline ? INLINE_TEXT_VALUE_NODE : TEXT_VALUE_NODE) : feature.multiple ? "treep_list" : "treep_literal",
+      title: `${feature.name} · ${isTextProperty(feature) ? "attribute" : feature.kind}${feature.multiple ? " list" : ""}`,
       attrs: { role: feature.name, ...(feature.editor?.widget === "text-syntax" ? { syntax: feature.editor.syntax } : {}) },
+      ...(isTextProperty(feature) ? { run: insertTextProperty(this.concept, feature) } : {}),
     }));
   }
   extract(node: PMNode, _ctx: EditorContext) { return { concept: this.concept.key, text: node.textContent }; }
@@ -99,7 +162,7 @@ class ListBlock extends BlockKind {
 
 export function createTreepEditor(snapshot: Snapshot) {
   if (snapshot.format !== "treep-rich-code-1") throw new Error("Unsupported Treep document format");
-  const registry = new Registry().register(new LiteralBlock(), new ListBlock(), new TextValueBlock());
+  const registry = new Registry().register(new LiteralBlock(), new ListBlock(), new TextValueBlock(), new InlineTextValue());
   const concepts = new Map(snapshot.concepts.map(concept => [concept.key, concept]));
   for (const concept of concepts.values()) {
     registry.registerBlock(new FormBlock(concept));
@@ -142,10 +205,14 @@ export function createTreepEditor(snapshot: Snapshot) {
             attrs[booleanPropertyKey(feature.name)] = feature.value.source.toLowerCase() === "#t";
             return null;
           }
-          if (descriptor?.editor?.widget === "text-syntax")
-            return feature.value.kind === "form" && feature.value.concept === "editor:text-value"
+          if (descriptor?.editor?.widget === "text-syntax") {
+            const value = feature.value.kind === "form" && feature.value.concept === "editor:text-value"
               ? fromValue(feature.value, feature.name)
               : textValue(feature.value, descriptor.editor.syntax!, feature.name);
+            return descriptor.editor.inline
+              ? schema.nodes[TEXT_BLOCK].create(null, schema.nodes[INLINE_TEXT_VALUE_NODE].create(value.attrs, value.content))
+              : value;
+          }
           const mark = schema.marks[markKey(value.concept, feature.name)];
           if (mark && feature.value.kind === "literal" && feature.value.source.startsWith('"') && feature.value.source !== '""') {
             const text = feature.value.source.slice(1, -1).replace(/\\(.)/gs, "$1");
@@ -174,7 +241,8 @@ export function treepSource(doc: PMNode, concepts: Map<string, Concept>) {
       if (child.type.name === TEXT_BLOCK) {
         let freeText = "";
         child.forEach(inline => {
-          if (!inline.marks.length) freeText += inline.textContent;
+          if (inline.type.name === INLINE_TEXT_VALUE_NODE) result.push(inline);
+          else if (!inline.marks.length) freeText += inline.textContent;
         });
         if (freeText.trim()) prose++;
       } else result.push(child);
@@ -182,7 +250,7 @@ export function treepSource(doc: PMNode, concepts: Map<string, Concept>) {
     return result;
   }
   function write(node: PMNode, depth: number): string {
-    if (node.type.name === TEXT_VALUE_NODE) { editorOnly++; return textValueSource(node); }
+    if (node.type.name === TEXT_VALUE_NODE || node.type.name === INLINE_TEXT_VALUE_NODE) { editorOnly++; return textValueSource(node); }
     if (node.type.name === "treep_literal") {
       if (!node.attrs.stringValue && !node.textContent.trim()) throw new Error(`Empty literal: ${node.attrs.role ?? "value"}`);
       return node.attrs.stringValue ? quote(node.textContent) : node.textContent;
@@ -245,6 +313,10 @@ export function upgradeBooleanLiterals(node: PMNode, concepts: Map<string, Conce
       const key = booleanPropertyKey(feature.name);
       if (attrs[key] !== null && attrs[key] !== undefined) throw new Error(`Duplicate feature ${feature.name}`);
       attrs[key] = upgraded.textContent.toLowerCase() === "#t";
+    } else if (concept && upgraded.type.name === TEXT_VALUE_NODE && concept.features.some(f =>
+      f.name === upgraded.attrs.role && f.editor?.inline)) {
+      children.push(node.type.schema.nodes[TEXT_BLOCK].create(null,
+        node.type.schema.nodes[INLINE_TEXT_VALUE_NODE].create(upgraded.attrs, upgraded.content)));
     } else children.push(upgraded);
   });
   if (concept && !children.length) children.push(node.type.schema.nodes[TEXT_BLOCK].create());

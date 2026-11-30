@@ -125,7 +125,7 @@ Bounds must be nonnegative integers, with a finite maximum at least the minimum.
 The parser accepts surrounding whitespace, whitespace within braces, and
 arbitrary-sized integers without rounding. Keywords are lowercase. Empty text,
 `nil`, `#f`, fractions, negative bounds, reversed ranges, trailing junk, and
-other forms are parse errors. An omitted optional feature remains absent;
+other forms are parse errors, shown with a red squiggly underline and a message on hover over the text. An omitted optional feature remains absent;
 an existing text value with empty content is an error. Delete the value block
 to remove an optional feature.
 
@@ -186,7 +186,7 @@ concepts. The core language itself has no dependency on this presentation.
 
 The snapshot exports `feature.editor = { widget: "checkbox", label: "…" }`.
 The browser adapter maps that metadata to the rich-code-editor framework's
-`BlockKind.booleanProperties` declarations. The framework renders and updates
+`BlockKind.attrs` declarations with `type: "boolean"`. The framework renders and updates
 those controls generically; Treep-specific NodeViews are unnecessary. Controls
 live outside editable content; their values are persisted as owner attributes,
 then extracted back to Treep features. Old nested checkbox/value nodes are
@@ -227,3 +227,29 @@ From a Lisp image, register the repository root:
 (ql:quickload :treep/editor/tests)
 (asdf:test-system :treep/editor)
 ```
+
+`@(editor:inline-value)` on a feature with `editor:text-syntax` places its text
+inline on the owning block, without a nested value block. It follows feature
+inheritance and declaration order. The core editor overlay applies this to
+`feature.multiplicity`; the core containment model is unchanged. Without this
+annotation, text syntax retains its block presentation (including standalone
+multiplicity forms). Inline values preserve their exact text, original source,
+parse errors, and normal text undo in rich-document saves. Older nested text
+values are upgraded on reopening when the document's feature metadata requests
+inline presentation.
+
+Parsing is integrated through rich-code-editor's `BlockKind.parse` hook and its
+standard `parseErrorsPlugin`. The framework owns diagnostic decoration, hover
+messages, and updates after edits/undo. Treep's `TextValueBlock.parse` supplies
+`parseTextValue`, which dispatches to the Treep multiplicity parser. Treep keeps
+its grammar, source retention, and export rules; the framework has no dependency
+on Treep concepts or syntax.
+
+Inline parsed properties such as multiplicity share the green attribute styling
+used by `name`. Select prose and choose **Mark as multiplicity**, just as you
+would use **Mark as name**. The insert menu and sidebar use the same commands:
+choose an attribute, then insert or mark its text without choosing a separate
+block type. With no selected prose, insertion puts the cursor in a new field,
+ready for typing. Existing single-valued parsed fields cannot be duplicated;
+invalid text remains editable and gets the framework's squiggly diagnostic.
+Multiplicity remains a containment in the Treep model.

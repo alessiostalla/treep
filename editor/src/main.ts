@@ -1,11 +1,11 @@
 import "prosemirror-view/style/prosemirror.css";
 import "@rich-code/core/chrome.css";
 import "./style.css";
-import { activeBlock, applyMark, blockNodeViews, deleteActiveBlock, richCodeSetup, TEXT_BLOCK } from "@rich-code/core";
+import { activeBlock, blockNodeViews, deleteActiveBlock, richCodeSetup, TEXT_BLOCK } from "@rich-code/core";
 import { EditorState, Selection } from "prosemirror-state";
 import type { Command } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import { createTreepEditor, nodeKey, orderedFeatures, treepSource, readSavedDocument } from "./model";
+import { createTreepEditor, nodeKey, orderedFeatures, treepSource, readSavedDocument, isTextProperty, insertTextProperty } from "./model";
 import type { Snapshot } from "./model";
 import { TEXT_VALUE_NODE } from "./textValue";
 
@@ -73,12 +73,17 @@ function refresh() {
   const parentConcept = container && conceptFor(container.node);
   const oldNewRole = newRole.value;
   newRole.replaceChildren(option("", container?.node.type.name === "treep_list" ? "List item" : "Unassigned"));
-  for (const feature of parentConcept ? orderedFeatures(parentConcept).filter(f => f.editor?.widget !== "checkbox") : []) newRole.appendChild(option(feature.name, `${feature.name} · ${feature.kind}`));
+  for (const feature of parentConcept ? orderedFeatures(parentConcept).filter(f => f.editor?.widget !== "checkbox") : []) newRole.appendChild(option(feature.name, `${feature.name} · ${isTextProperty(feature) ? "attribute" : feature.kind}`));
   if ([...newRole.options].some(o => o.value === oldNewRole)) newRole.value = oldNewRole;
+  const insertionFeature = parentConcept?.features.find(feature => feature.name === newRole.value);
+  const textProperty = insertionFeature && isTextProperty(insertionFeature);
+  kind.disabled = !!textProperty;
+  $("add").textContent = textProperty ? "Insert attribute" : "Insert child or root";
+  $<HTMLButtonElement>("add").disabled = !!(textProperty && !insertTextProperty(parentConcept!, insertionFeature!)(view.state));
   role.replaceChildren(option("", "Unassigned / root"));
   if (location) {
     const $pos = view.state.doc.resolve(location.pos);
-    const owner = conceptFor($pos.parent);
+    const owner = conceptFor($pos.parent) ?? parentConcept;
     for (const feature of owner ? orderedFeatures(owner).filter(f => f.editor?.widget !== "checkbox") : []) role.appendChild(option(feature.name, feature.name));
     role.value = location.node.attrs.role ?? "";
   }
@@ -88,10 +93,12 @@ function refresh() {
   $<HTMLInputElement>("string-value").checked = literal && location.node.attrs.stringValue;
   $("marks").replaceChildren();
   if (location) {
-    // The active prose paragraph belongs to its nearest containing code block.
-    for (const mark of editor.registry.markKinds().filter(m => m.appliesTo(location.kind.name))) {
-      const button = document.createElement("button"); button.textContent = `Mark as ${mark.title}`;
-      button.onmousedown = event => event.preventDefault(); button.onclick = () => run(applyMark(mark.name));
+    const concept = conceptFor(location.node);
+    for (const feature of concept ? orderedFeatures(concept).filter(isTextProperty) : []) {
+      const command = insertTextProperty(concept!, feature);
+      const button = document.createElement("button"); button.textContent = `Mark as ${feature.name}`;
+      button.disabled = !command(view.state);
+      button.onmousedown = event => event.preventDefault(); button.onclick = () => run(command);
       $("marks").appendChild(button);
     }
   }
@@ -118,7 +125,7 @@ function load(data: Snapshot, title: string, docJSON?: unknown) {
   view?.destroy(); $("editor").replaceChildren();
   editor = next; snapshot = data;
   view = new EditorView($("editor"), {
-    state: EditorState.create({ doc, plugins: richCodeSetup(editor.registry) }),
+    state: EditorState.create({ doc, plugins: richCodeSetup(editor.registry, { inlineCaret: false }) }),
     nodeViews: blockNodeViews(editor.registry),
     dispatchTransaction(transaction) { view!.updateState(view!.state.apply(transaction)); refresh(); },
   });
@@ -177,16 +184,21 @@ $("string-value").onchange = () => {
   view!.dispatch(view!.state.tr.setNodeMarkup(location.pos, undefined, { ...location.node.attrs, stringValue: $<HTMLInputElement>("string-value").checked })); view!.focus();
 };
 $("insert-location").onchange = refresh;
+newRole.onchange = refresh;
 function insert(prose = false) {
   if (!view) return;
   const container = $<HTMLSelectElement>("insert-location").value === "root" ? null : parentContainer();
+  const feature = container && conceptFor(container.node)?.features.find(f => f.name === newRole.value);
+  if (!prose && feature && isTextProperty(feature)) {
+    run(insertTextProperty(conceptFor(container!.node)!, feature)); return;
+  }
   const type = editor.schema.nodes[prose ? TEXT_BLOCK : kind.value];
   const attrs = { role: container ? newRole.value || null : null,
     ...(kind.selectedOptions[0]?.dataset.syntax ? { syntax: kind.selectedOptions[0].dataset.syntax, target: kind.selectedOptions[0].dataset.target } : {}) };
   const blockKind = editor.registry.blockKind(type.name);
   const node = type.createAndFill(attrs, blockKind?.defaultContent(editor.schema)); if (!node) return;
   const pos = container ? container.pos + container.node.nodeSize - 1 : view.state.doc.content.size;
-  const tr = view.state.tr.insert(pos, node);
+  const tr = view.state.tr.insert(pos, node.isInline ? editor.schema.nodes[TEXT_BLOCK].create(null, node) : node);
   tr.setSelection(Selection.near(tr.doc.resolve(pos + 1))).scrollIntoView(); view.dispatch(tr); view.focus();
 }
 $("add").onclick = () => insert(); $("prose").onclick = () => insert(true);
