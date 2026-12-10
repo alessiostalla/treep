@@ -89,7 +89,9 @@
     (unless (char= ch #\()
       (error 'unexpected-character :character ch)))
   (let* ((name (read-name stream))
-	 (concept (lookup-concept name language)))
+	 ;; Core syntax remains readable when selecting an independent language.
+         (concept (or (lookup-concept name language)
+                      (when (null (cdr name)) (lookup-concept name *treep*)))))
     (if concept
 	(let ((concept-class (ensure-concept-implementation concept)))
 	  (if concept-class

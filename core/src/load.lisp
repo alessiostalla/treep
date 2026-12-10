@@ -21,23 +21,30 @@
   ((name :initarg :name)
    (candidates :initarg :candidates)))
 
-(defun load (stream &optional (language *language*) (languages (known-languages)))
+(defun map-source-forms (function stream &optional (language *language*) (languages (known-languages)))
   (typecase stream
     (source-position-tracking-input-stream
-     (let ((forms (list)))
-       (do+ (doplus::while (peek-char t stream nil))
-	  (let ((form (read-form stream language)))
-		(push form forms)
-		(typecase form
-		  (reference-language
-		   (setf language
-			 (or (find-language (language-ref-name form) languages)
-			     (error 'not-a-language :name (language-ref-name form) :candidates languages))))
-		  (language (push form languages))))) ;; Allow to use a newly defined language immediately
-       (nreverse forms)))
+     (let ((*language* language))
+       (loop while (peek-char t stream nil)
+             for form = (read-form stream *language*)
+             do (typecase form
+                  (reference-language
+                   (setf *language*
+                         (or (find-language (language-ref-name form) languages)
+                             (error 'not-a-language :name (language-ref-name form) :candidates languages))))
+                  (language (push form languages)))
+                (funcall function form *language*))))
     (stream
-     (load (make-instance 'source-position-tracking-input-stream :stream stream) language languages))
+     (map-source-forms function (make-instance 'source-position-tracking-input-stream :stream stream) language languages))
     (string
      (with-open-file (stream stream)
-       (load stream language languages)))
+       (map-source-forms function stream language languages)))
     (t (error "Not a stream designator: ~S" stream))))
+
+(defun load (stream &optional (language *language*) (languages (known-languages)))
+  (let (forms)
+    (map-source-forms (lambda (form language)
+                        (declare (ignore language))
+                        (push form forms))
+                      stream language languages)
+    (nreverse forms)))

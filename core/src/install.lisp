@@ -14,12 +14,14 @@
 ;; Install into a system
 
 (defmethod install-element ((l language) (s system) allow-redefinition)
-  (let ((existing (find-language (language-name l) (system-languages s))))
+  (let ((package (language-lisp-package l))
+        (existing (find-language (language-name l) (system-languages s))))
     (when existing
       (if allow-redefinition
 	  (setf (system-languages s) (remove existing (system-languages s))) ;; TODO migrate roots?
-	  (error "A language named ~S already exists and redefinition is not allowed" (language-name l)))))
-  (push l (system-languages s)))
+	  (error "A language named ~S already exists and redefinition is not allowed" (language-name l))))
+    (prog1 (push l (system-languages s))
+      (when package (install-into-package l package allow-redefinition)))))
 
 (defmethod install-element (e (s system) allow-redefinition)
   (pushnew e (system-roots s))) ;; TODO honor allow-redefinition when forms adhere to an equality protocol
@@ -27,14 +29,16 @@
 ;; Extend an existing language
 
 (defmethod install-element ((c concept-definition) (l language) allow-redefinition)
-  (let ((existing (gethash (concept-name c) (concepts-map l))))
+  (let ((package (language-lisp-package l))
+        (existing (gethash (concept-name c) (concepts-map l))))
     (when (and existing (not allow-redefinition))
       (error "A concept named ~S already exists in ~S" (concept-name c) l))
     (when existing
       (setf (slot-value l 'concepts) (remove existing (concepts l))))
     (push c (slot-value l 'concepts))
-    (setf (gethash (concept-name c) (concepts-map l)) c
-          (form-container c) (make-container :form l :slot (resolve-feature 'concepts l)))))
+    (prog1 (setf (gethash (concept-name c) (concepts-map l)) c
+                 (form-container c) (make-container :form l :slot (resolve-feature 'concepts l)))
+      (when package (install-into-package c package allow-redefinition)))))
 
 ;; Install into a Lisp package
 

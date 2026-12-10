@@ -3,6 +3,5 @@
   :depends-on ("treep")
   :serial t
   :components ((:file "package")
-               ("treep:source-file" "language"
-                :package "TREEP/TESTS/ASDF-FIXTURE")
+               ("treep:source-file" "language")
                (:file "consumer")))

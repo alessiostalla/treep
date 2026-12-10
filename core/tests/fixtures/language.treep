@@ -1,3 +1,4 @@
+@(lisp-package name:"TREEP/TESTS/ASDF-FIXTURE")
 (define-language name:"asdf-fixture" concepts:[
   (concept name:"node" features:[(attribute name:"value")])
 ])

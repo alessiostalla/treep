@@ -18,10 +18,10 @@
 		 (:file "migrate")
 		 (:file "transform")
 		 (:file "eval")
-		 (:file "core-language")
 		 (:file "asdf")))
-               ("treep/asdf:source-file" "languages/tree-operations"
-                :package "TREEP" :into-language "treep")
+               ("treep/asdf:source-file" "languages/core-language")
+               (:file "core/src/core-language")
+               ("treep/asdf:source-file" "languages/tree-operations")
                (:file "core/src/tree-operations"))
   :description "Treep is a Tree Processing language, or a Language Workbench Core for CLOS"
   :in-order-to ((test-op (test-op "treep/tests"))))

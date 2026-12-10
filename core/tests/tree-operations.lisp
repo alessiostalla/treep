@@ -9,7 +9,7 @@
     operation))
 
 (defun literal (value)
-  (make-instance 'treep::constant :value value))
+  (operation "constant" "value" value))
 
 (defclass evaluation-probe ()
   ((key :initarg :key :reader probe-key)))
@@ -59,8 +59,9 @@
          (concept (lookup-concept "node"))
          (class (treep::ensure-concept-implementation concept))
          (source (make-instance class)))
-    ;; All five definitions belong to Treep itself.
-    (dolist (name '("create-node" "get-feature" "set-feature" "add-element" "remove-element"))
+    ;; Definitions from both Treep source files belong to the core language.
+    (dolist (name '("constant" "binding" "let" "create-node" "get-feature"
+                    "set-feature" "add-element" "remove-element"))
       (is (eq treep:*treep* (treep::concept-language (lookup-concept name)))))
     (dolist (designator (list concept class "node" (make-path :name "node")
                               (treep::ref :target concept)
@@ -207,7 +208,7 @@
 
 (deftest test-evaluation-bindings ()
   (let* ((environment (make-hash-table :test #'equal))
-         (binding (make-instance 'treep::binding :name "value" :value (literal nil)))
+         (binding (operation "binding" "name" "value" "value" (literal nil)))
          (reference (treep::ref :path (make-path :name "value"))))
     (is (null (evaluate binding environment)))
     (is (nth-value 1 (gethash "value" environment)))
@@ -246,7 +247,7 @@
       (is (not (nth-value 1 (gethash "leaked" environment)))))
     (is (= 42 (evaluate (read-form (make-string-input-stream
                                    "(let bindings:[(binding name:\"answer\" value:42)] body:[(ref path:~answer)])")) nil)))
-    (signals (error) (evaluate (make-instance 'treep::let-block) '(invalid-environment)))
+    (signals (error) (evaluate (make-instance 'treep::|let|) '(invalid-environment)))
     ;; Initializers run left to right, and their outer side effects are visible.
     (let ((form (read-form (make-string-input-stream
                            "(let bindings:[(binding name:\"a\" value:(binding name:\"effect\" value:1)) (binding name:\"b\" value:(binding name:\"effect\" value:2))] body:[(ref path:~effect)])"))))
@@ -264,7 +265,7 @@
       (let* ((program (treep:load stream treep:*language*))
              (previous-root nil))
         (is (= 1 (length program)))
-        (is (typep (first program) 'treep::let-block))
+        (is (typep (first program) 'treep::|let|))
         ;; Reuse the parsed program, but keep every run's bindings local.
         (dotimes (run 2)
           (let* ((environment (make-hash-table :test #'equal))

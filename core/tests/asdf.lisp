@@ -1,29 +1,27 @@
 (in-package :treep/tests)
 
+(defun load-source-text (source)
+  (uiop:with-temporary-file (:stream stream :pathname pathname :type "treep")
+    (write-string source stream)
+    (finish-output stream)
+    (treep::load-source-file
+     (make-instance 'treep:source-file :name "test-source"
+                    :parent (asdf:find-system "treep") :pathname pathname))))
+
 (deftest test-asdf ()
-  (let* ((treep:*system* (make-instance 'treep::system
-                                      :languages (list treep:*treep*)))
+  (let* ((treep:*system* (make-instance 'treep::system :languages (list treep:*treep*)))
          (component (make-instance 'treep:source-file :name "language"
                                   :parent (asdf:find-system "treep")
                                   :pathname (asdf:system-relative-pathname
                                              "treep" "core/tests/fixtures/language.treep"))))
+    (cl:load (asdf:system-relative-pathname "treep" "core/tests/fixtures/package.lisp"))
     (is (string= "treep" (pathname-type (asdf:component-pathname component))))
-    ;; Omitting :PACKAGE still registers definitions in the active system.
     (treep::load-source-file component)
     (is (not (null (find-language "asdf-fixture"))))
     (is (null (treep::system-roots treep:*system*)))
-    ;; An invalid package must fail before installing any definitions.
-    (let ((treep:*system* (make-instance 'treep::system)))
-      (signals (error)
-        (treep::load-source-file
-                      (make-instance 'treep:source-file :name "language"
-                                     :parent (asdf:find-system "treep")
-                                     :pathname (asdf:component-pathname component)
-                                     :package "TREEP/TESTS/NO-SUCH-PACKAGE")))
-      (is (null (known-languages))))
-    ;; A real ASDF plan verifies ordering against a subsequent Lisp component.
-    ;; Reset only the fixture so repeated runs reload it into the fresh Treep
-    ;; system, without :FORCE options that conflict with an enclosing TEST-OP.
+    (test-source-language-selection)
+    (test-language-package-annotation)
+    ;; Reset only the fixture; nested :FORCE arguments conflict with TEST-OP.
     (asdf:clear-system "treep-asdf-fixture")
     (asdf:load-asd (asdf:system-relative-pathname
                     "treep" "core/tests/fixtures/treep-asdf-fixture.asd"))
@@ -37,3 +35,60 @@
                      (lookup-concept "node" (find-language "asdf-fixture")))))
       (set-feature node "value" "installed")
       (is (string= "installed" (get-feature node "value"))))))
+
+(deftest test-source-language-selection ()
+  (let* ((treep:*system* (make-instance 'treep::system :languages (list treep:*treep*)))
+         (treep:*language* (make-instance 'treep:language :name "ambient"))
+         (ambient treep:*language*))
+    (load-source-text "(concept name:\"ambient-node\")")
+    (is (not (null (lookup-concept "ambient-node" ambient))))
+    (is (null (treep::system-roots treep:*system*)))
+    (unless (find-package "TREEP/TESTS/SECOND-LANGUAGE")
+      (make-package "TREEP/TESTS/SECOND-LANGUAGE" :use '("CL")))
+    (load-source-text
+     "@(lisp-package name:\"TREEP/TESTS/ASDF-FIXTURE\")
+(define-language name:\"first\")
+@(lisp-package name:\"TREEP/TESTS/SECOND-LANGUAGE\")
+(define-language name:\"second\")
+(concept name:\"ambient-after-definition\")
+(language name:\"first\")
+(concept name:\"first-node\" features:[(attribute name:\"value\")])
+(first-node value:1)
+(language name:\"second\")
+(concept name:\"second-node\" features:[(attribute name:\"value\")])
+(second-node value:2)
+(language name:\"first\")
+(concept name:\"derived-node\" superconcepts:[(ref path:~first-node)])")
+    (is (eq ambient treep:*language*))
+    (is (not (null (lookup-concept "ambient-after-definition" ambient))))
+    (let* ((first (find-language "first"))
+           (second (find-language "second"))
+           (first-node (lookup-concept "first-node" first))
+           (second-node (lookup-concept "second-node" second)))
+      (is (eq first (treep::concept-language first-node)))
+      (is (eq second (treep::concept-language second-node)))
+      (is (null (lookup-concept "second-node" first)))
+      (is (null (lookup-concept "first-node" second)))
+      (is (eq (treep::ensure-concept-implementation first-node)
+              (find-class (find-symbol "first-node" "TREEP/TESTS/ASDF-FIXTURE"))))
+      (is (eq (treep::ensure-concept-implementation second-node)
+              (find-class (find-symbol "second-node" "TREEP/TESTS/SECOND-LANGUAGE"))))
+      (is (not (null (lookup-concept "derived-node" first))))
+      (is (= 2 (length (treep::system-roots treep:*system*))))
+      (is (equal '(1 2) (sort (mapcar (lambda (node) (get-feature node "value"))
+                                      (treep::system-roots treep:*system*)) #'<))))))
+
+(deftest test-language-package-annotation ()
+  (let ((treep:*system* (make-instance 'treep::system :languages (list treep:*treep*))))
+    (load-source-text "(define-language name:\"unpackaged\" concepts:[(concept name:\"unpackaged-node\")])")
+    (is (not (null (lookup-concept "unpackaged-node" (find-language "unpackaged")))))
+    (is (null (find-symbol "unpackaged-node" "TREEP/TESTS/ASDF-FIXTURE")))
+    (signals (error)
+      (load-source-text "@(lisp-package name:\"TREEP/TESTS/NO-SUCH-PACKAGE\") (define-language name:\"invalid-package\")"))
+    (is (null (find-language "invalid-package")))
+    (signals (error)
+      (load-source-text "@(lisp-package name:\"TREEP/TESTS/ASDF-FIXTURE\") @(lisp-package name:\"TREEP/TESTS/ASDF-FIXTURE\") (define-language name:\"duplicate-package\")"))
+    (is (null (find-language "duplicate-package")))
+    (let* ((annotation (read-form (make-string-input-stream "(lisp-package name:\"TREEP\")")))
+           (text (with-output-to-string (stream) (write-form annotation stream))))
+      (is (equal "TREEP" (get-feature (read-form (make-string-input-stream text)) "name"))))))

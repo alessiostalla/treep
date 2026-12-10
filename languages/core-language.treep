@@ -1,0 +1,13 @@
+(language name:"treep")
+
+(concept name:"constant" features:[
+  (attribute name:"value")
+])
+(concept name:"binding" features:[
+  (attribute name:"name")
+  (containment name:"value")
+])
+(concept name:"let" features:[
+  (containment name:"bindings" multiplicity:(multiplicity))
+  (containment name:"body" multiplicity:(multiplicity))
+])

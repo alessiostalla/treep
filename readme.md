@@ -32,29 +32,44 @@ when ASDF processes the system definition:
   :depends-on ("treep")
   :components ((:file "packages")
                ("treep:source-file" "language"
-                :package "MY-SYSTEM" :depends-on ("packages"))
+                :depends-on ("packages"))
                (:file "main" :depends-on ("language"))))
 ```
 
-This reads `language.treep` with `treep:load` and installs its forms into the
-active `treep:*system*` during both ASDF `compile-op` and `load-op`. The optional
-`:package` names an existing Lisp package into which the definitions are also
-installed. Define that package in a preceding Lisp component. Without
-`:package`, forms are installed only into the active Treep system; the ambient
-Lisp `*package*` does not select a destination. A `(language name:"...")`
-reader directive selects a language without becoming a system root.
+During ASDF `compile-op` and `load-op`, each file starts with the current
+`treep:*language*`. Top-level concept definitions extend that language. A
+`(language name:"...")` form selects a different registered language for
+subsequent forms, so one file can extend several languages. The selection is
+local to that file; it does not change the caller's `*language*`. Language
+definitions register with `treep:*system*`, and ordinary forms become system
+roots. Plain `treep:load` remains a reader returning forms without installation.
+
+Associate a Lisp package with a language using an annotation:
+
+```treep
+@(lisp-package name:"MY-SYSTEM")
+(define-language name:"my-language" concepts:[
+  (concept name:"node")
+])
+(language name:"my-language")
+(concept name:"another-node")
+```
+
+Both concepts are installed into the language's package. Define that package
+in a preceding Lisp component; a missing package or duplicate package annotation
+is an error. Without this annotation, no Lisp package is selected. The ambient
+Lisp `*package*` does not choose a destination. Core language forms remain
+readable after switching to an independent language.
 
 Treep files are read from source in each phase; they do not produce FASLs.
-Installation allows redefinition, following `treep:install`'s default behavior.
-Use `:depends-on` for later components that need these definitions at compile
-or load time. A package destination currently supports language and concept
-definitions through the existing installation protocol; other top-level forms
-need an appropriate `treep:install-element` method.
+Definitions are installed as they are read, so later forms can use concepts
+defined earlier in the file. Installation allows redefinition, following
+`treep:install`'s default behavior. Use `:depends-on` for later components that
+need the definitions at compile or load time. Language-to-package installation
+also applies to explicit `treep:install` calls.
 
-The optional `:into-language "treep"` installs top-level concept definitions into
-an existing language, extending it instead of creating a separate language. The
-language must already be registered in the active system. This is how Treep's
-own operation concepts are added to `treep:*treep*`.
+Treep's own source files start with `(language name:"treep")`. The bootstrapped
+Treep language carries the `lisp-package` annotation selecting `TREEP`.
 
 Treep keeps its `treep` system name. A small independent `treep-asdf` system
 declares the component class so ASDF can parse Treep's own system definition
