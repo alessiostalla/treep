@@ -66,10 +66,14 @@
 	 (read-path stream))
       ((or (digit-char-p ch) (char= ch #\+) (char= ch #\-) (char= ch #\.))
        (let* ((*read-eval* nil)
-	      (num (cl:read stream)))
-	 (if (numberp num)
-	     num
-	     (error "Not a number: ~S" num))))
+              (*readtable* (copy-readtable)))
+         ;; A collection's closing bracket must terminate the number token.
+         ;; By default, ] is a constituent character in Lisp, so <digits>] would be read as a symbol.
+         (set-syntax-from-char #\] #\))
+         (let ((num (cl:read stream)))
+           (if (numberp num)
+               num
+               (error "Not a number: ~S" num)))))
       ((char= ch #\#)
        (read-special-literal stream))
       ((char= ch #\")

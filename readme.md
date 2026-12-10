@@ -134,30 +134,48 @@ two levels of children, and removes one child. Changing the source's label
 after the copy leaves the root's label intact. The resulting tree is
 `root -> kept -> leaf`, with `removed` detached.
 
-`binding` evaluates its value and stores it under its name in an environment
-created with `(make-hash-table :test #'equal)`. A `ref` with an unqualified path
-reads that environment, including bindings whose value is `nil`. Explicit
-reference targets take precedence; otherwise unresolved binding names fall back
-to concept or feature lookup in the current language. Binding lookups are not cached in
-the reference, so a parsed program can run in independent environments.
+`let` introduces local bindings for a sequence of body expressions:
 
-The following Lisp driver supplies the environment and connects the example's
-data language to Treep. All tree construction and mutation are in the Treep
+```treep
+(let bindings:[
+  (binding name:"source" value:(create-node concept:~node))
+  (binding name:"root" value:(create-node concept:~node))
+] body:[
+  (set-feature node:(ref path:~root) feature:(ref path:~node:label) value:"example")
+  (ref path:~root)
+])
+```
+
+Initializers run once, left to right, in the outer environment; they do not see
+sibling bindings. The body runs in a local environment with those names in
+effect, and returns its last value (`nil` for an empty body). Nested `let`
+blocks inherit and may shadow outer bindings. Duplicate names in one binding
+list are errors. Local bindings do not leak into the caller's environment;
+mutations to shared tree objects remain visible.
+
+A `ref` with an unqualified path reads the environment, including bindings whose
+value is `nil`. Explicit reference targets take precedence; otherwise unresolved
+names fall back to concept or feature lookup in the current language. Binding
+lookups are not cached, so a parsed program can run independently more than once.
+Standalone `binding` expressions still require a hash-table environment and
+assign into it; within a `let` body they assign into the local environment.
+
+The following Lisp driver connects the example's data language to Treep and
+returns the constructed root. All bindings and tree operations are in the Treep
 file; language composition currently needs this Lisp setup.
 
 ```lisp
 (with-open-file (stream (asdf:system-relative-pathname
                         "treep" "examples/build-tree.treep"))
-  (let* ((treep:*language* (treep:read-form stream))
-         (environment (make-hash-table :test #'equal)))
+  (let ((treep:*language* (treep:read-form stream)))
     (setf (treep::used-languages treep:*language*) (list treep:*treep*))
-    (dolist (form (treep:load stream treep:*language*))
-      (treep:evaluate form environment))
-    (gethash "root" environment)))
+    (let ((root nil))
+      (dolist (form (treep:load stream treep:*language*) root)
+        (setf root (treep:evaluate form nil))))))
 ```
 
-`test-complete-tree-example` executes this same file twice with separate
-environments and checks copied values, child identities, and parent links.
+`test-complete-tree-example` runs the same parsed `let` twice and checks the
+resulting tree, parent links, independent instances, and absence of leaked bindings.
 
 ## Rich-code documents
 

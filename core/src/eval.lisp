@@ -22,6 +22,27 @@
   (setf (gethash (name-of form) environment)
         (evaluate (binding-value form) environment)))
 
+(defmethod evaluate ((form let-block) environment)
+  (unless (or (null environment) (hash-table-p environment))
+    (error "Evaluating let requires NIL or a hash-table environment"))
+  (let ((names (make-hash-table :test #'equal)))
+    (dolist (binding (let-bindings form))
+      (check-type binding binding)
+      (let ((name (name-of binding)))
+        (check-type name string)
+        (when (gethash name names) (error "Duplicate let binding ~S" name))
+        (setf (gethash name names) t)))
+    (let ((values (mapcar (lambda (binding) (evaluate (binding-value binding) environment))
+                          (let-bindings form)))
+          (local (make-hash-table :test #'equal)))
+      (when environment
+        (maphash (lambda (name value) (setf (gethash name local) value)) environment))
+      (loop for binding in (let-bindings form) for value in values
+            do (setf (gethash (name-of binding) local) value))
+      (let ((result nil))
+        (dolist (expression (let-body form) result)
+          (setf result (evaluate expression local)))))))
+
 (defun lookup-definition-reference (path)
   (let ((parts (when path (path-components path))))
     (labels ((feature-in (concept name)

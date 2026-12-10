@@ -5,19 +5,21 @@
   ])
 ])
 
-(binding name:"source" value:(create-node concept:~node))
-(set-feature node:(ref path:~source) feature:(ref path:~node:label) value:"original")
+(let bindings:[
+  (binding name:"source" value:(create-node concept:~node))
+  (binding name:"root" value:(create-node concept:~node))
+  (binding name:"kept" value:(create-node concept:~node))
+  (binding name:"removed" value:(create-node concept:~node))
+  (binding name:"leaf" value:(create-node concept:~node))
+] body:[
+  (set-feature node:(ref path:~source) feature:(ref path:~node:label) value:"original")
+  (set-feature node:(ref path:~root) feature:(ref path:~node:label)
+    value:(get-feature node:(ref path:~source) feature:(ref path:~node:label)))
+  (set-feature node:(ref path:~source) feature:(ref path:~node:label) value:"changed")
 
-(binding name:"root" value:(create-node concept:~node))
-(set-feature node:(ref path:~root) feature:(ref path:~node:label)
-  value:(get-feature node:(ref path:~source) feature:(ref path:~node:label)))
-(set-feature node:(ref path:~source) feature:(ref path:~node:label) value:"changed")
-
-(binding name:"kept" value:(create-node concept:~node))
-(binding name:"removed" value:(create-node concept:~node))
-(binding name:"leaf" value:(create-node concept:~node))
-
-(add-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~kept))
-(add-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~removed))
-(add-element node:(ref path:~kept) feature:(ref path:~node:children) value:(ref path:~leaf))
-(remove-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~removed))
+  (add-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~kept))
+  (add-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~removed))
+  (add-element node:(ref path:~kept) feature:(ref path:~node:children) value:(ref path:~leaf))
+  (remove-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~removed))
+  (ref path:~root)
+])

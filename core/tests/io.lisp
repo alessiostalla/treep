@@ -3,6 +3,7 @@
 (deftest test-io ()
   (basic-io)
   (boolean-io)
+  (numeric-list-io)
   (path-io)
   (nesting)
   (io-roundtrip)
@@ -12,6 +13,20 @@
 (deftest basic-io ()
   (let ((lang (read-form (make-string-input-stream "(treep:language name:\"foo\")"))))
     (is (string= (treep::language-ref-name lang) "foo"))))
+
+(deftest numeric-list-io ()
+  (let ((*readtable* (copy-readtable nil)))
+    (dolist (case '(("42]" 42) ("-7]" -7) ("3/4]" 3/4) ("1.5]" 1.5)))
+      (with-input-from-string (stream (first case))
+        (is (= (second case) (read-form stream)))
+        (is (char= #\] (read-char stream)))))
+    ;; Reading Treep numbers must not change the caller's readtable.
+    (is (null (get-macro-character #\])))
+    (let* ((form (read-form (make-string-input-stream "(let body:[1 -2 3/4 1.5])")))
+           (source (with-output-to-string (stream) (write-form form stream))))
+      (is (equal '(1 -2 3/4 1.5) (get-feature form "body")))
+      (is (equal (get-feature form "body")
+                 (get-feature (read-form (make-string-input-stream source)) "body"))))))
 
 (deftest boolean-io ()
   (is (typep t 'treep:boolean))
