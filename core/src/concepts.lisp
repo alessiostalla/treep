@@ -348,23 +348,6 @@
 (defun concept-of (form)
   (concept-definition (class-of form)))
 
-;; Some useful concepts
-
-(defconcept constant ()
-  ((value :initarg :value :accessor constant-value :feature-name "value" :kind :attribute))
-  (:language *treep*))
-
-(defconcept binding (named)
-  ((value :initarg :value :accessor binding-value :feature-name "value" :kind :containment))
-  (:language *treep*))
-
-(defconcept (let-block "let") ()
-  ((bindings :initarg :bindings :reader let-bindings :initform nil
-             :feature-name "bindings" :kind :containment :multiplicity (0))
-   (body :initarg :body :reader let-body :initform nil
-         :feature-name "body" :kind :containment :multiplicity (0)))
-  (:language *treep*))
-
 ;; Printing
 
 (defmethod print-object ((object form) stream)
@@ -409,12 +392,3 @@
 
 (setf (slot-value (concept-definition (find-class 'ref)) 'features)
       (list (make-instance 'attribute :name "path")))
-
-(setf (slot-value (concept-definition (find-class 'constant)) 'features)
-      (list (make-instance 'attribute :name "value"))
-      (slot-value (concept-definition (find-class 'binding)) 'features)
-      (list (make-instance 'attribute :name "name")
-            (make-instance 'containment :name "value"))
-      (slot-value (concept-definition (find-class 'let-block)) 'features)
-      (list (make-instance 'containment :name "bindings" :multiplicity (make-instance 'multiplicity))
-            (make-instance 'containment :name "body" :multiplicity (make-instance 'multiplicity))))

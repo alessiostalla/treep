@@ -18,6 +18,7 @@
 		 (:file "migrate")
 		 (:file "transform")
 		 (:file "eval")
+		 (:file "core-language")
 		 (:file "asdf")))
                ("treep/asdf:source-file" "languages/tree-operations"
                 :package "TREEP" :into-language "treep")
