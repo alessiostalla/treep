@@ -1,7 +1,7 @@
 (defpackage #:treep/rich-code
   (:use #:cl)
   (:export #:document-snapshot #:core-snapshot #:checkbox #:block-label #:feature-order
-           #:text-syntax #:text-value #:inline-value #:*editor-language*))
+           #:text-syntax #:text-value #:inline-value #:flag #:*editor-language*))
 (in-package #:treep/rich-code)
 
 ;; Presentation concepts belong to this optional module, never to TREEP:*TREEP*.
@@ -11,6 +11,10 @@
 (treep::defconcept checkbox (treep::annotation)
   ((label :initarg :label :initform nil :reader checkbox-label
           :feature-name "label" :kind :attribute))
+  (:language *editor-language*))
+
+(treep::defconcept flag (checkbox)
+  ((command :initarg :command :initform nil :reader flag-command :feature-name "command" :kind :attribute))
   (:language *editor-language*))
 
 (treep::defconcept block-label (treep::annotation)
@@ -26,7 +30,8 @@
   ((name :initarg :name :reader text-syntax-name :feature-name "name" :kind :attribute :type string))
   (:language *editor-language*))
 
-(treep::defconcept inline-value (treep::annotation) ()
+(treep::defconcept inline-value (treep::annotation)
+  ((after :initarg :after :initform nil :reader inline-value-after :feature-name "after" :kind :attribute))
   (:language *editor-language*))
 
 ;; Raw editor text is data. A future processing pass can replace this node;

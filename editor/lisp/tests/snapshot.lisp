@@ -49,7 +49,20 @@
     ;; Reading an editor node preserves text; it does not process or substitute it.
     (is (equal "\" not valid yet \"" (gethash "source" (gethash "value" text))))))
 
+(deftest test-code-presentation ()
+  (is (null (treep:lookup-concept "flag" treep:*treep*)))
+  (let* ((snapshot (treep/rich-code:core-snapshot))
+         (attribute (find "treep:attribute" (gethash "concepts" snapshot)
+                          :key (lambda (concept) (gethash "key" concept)) :test #'equal))
+         (features (gethash "features" attribute))
+         (computed (gethash "editor" (find "computed" features :key (lambda (feature) (gethash "name" feature)) :test #'equal)))
+         (multiplicity (gethash "editor" (find "multiplicity" features :key (lambda (feature) (gethash "name" feature)) :test #'equal))))
+    (is (equal "flag" (gethash "widget" computed)))
+    (is (equal "computed" (gethash "label" computed)))
+    (is (equal "Toggle computed" (gethash "command" computed)))
+    (is (equal "name" (gethash "after" multiplicity)))))
+
 (defun run ()
-  (let ((result (try '(test-rich-code test-editor-annotations test-text-values) :debug nil :print 'unexpected)))
+  (let ((result (try '(test-rich-code test-editor-annotations test-text-values test-code-presentation) :debug nil :print 'unexpected)))
     (unless (passedp result) (error "Rich code tests failed: ~A" result))
     result))

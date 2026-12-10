@@ -14,6 +14,21 @@ function document(text: string, inline: boolean) {
 }
 
 describe("text value diagnostics", () => {
+  it("hides mandatory multiplicity at rest and reveals it for editing, retaining its source", () => {
+    const doc = document("{1,1}", true);
+    const state = EditorState.create({ doc, selection: TextSelection.create(doc, 1), plugins: richCodeSetup(registry) });
+    const decorationsAt = (s: EditorState) => s.plugins.flatMap(plugin => {
+      const decorations = plugin.props.decorations?.call(plugin, s) as DecorationSet | null | undefined;
+      return decorations?.find() ?? [];
+    });
+    expect(decorationsAt(state)).toContainEqual(Decoration.node(1, 8, { class: "rce-elided" }));
+    const editing = state.apply(state.tr.setSelection(TextSelection.create(doc, 2, 7)));
+    expect(decorationsAt(editing)).not.toContainEqual(Decoration.node(1, 8, { class: "rce-elided" }));
+    expect(editing.doc.toJSON()).toEqual(doc.toJSON());
+    const kind = registry.blockKind(INLINE_TEXT_VALUE_NODE)!;
+    expect(kind.elide!(document("?", true).firstChild!.firstChild!)).toBe(false);
+    expect(kind.elide!(document("invalid", true).firstChild!.firstChild!)).toBe(false);
+  });
   it("can use the native caret without inserting a noneditable widget into the value", () => {
     const doc = document("bad", true);
     for (const inlineCaret of [true, false]) {
@@ -34,12 +49,12 @@ describe("text value diagnostics", () => {
       const start = inline ? 1 : 0;
       expect(decorations[0]).toEqual(Decoration.inline(start + 1, start + 1 + "sometimes".length, {
         class: "rce-parse-error",
-        title: "Parse error: Expected optional, mandatory, multiple, {m, n}, or m+ (nonnegative integer bounds).",
+        title: "Parse error: Expected ?, *, +, or {m, n} (nonnegative integer bounds; nil for no maximum).",
         "aria-invalid": "true",
       }));
       const value = inline ? doc.firstChild!.firstChild! : doc.firstChild!;
       expect(parseNode(value, registry)?.ok).toBe(false);
-      expect(registry.blockKind(value.type.name)!.label(value, { state: EditorState.create({ doc }), registry }).text).toBe(inline ? "multiplicity: " : "multiplicity");
+      expect(registry.blockKind(value.type.name)!.label(value, { state: EditorState.create({ doc }), registry }).text).toBe("multiplicity");
       expect(parseErrorDecorations(document("optional", inline), registry).find()).toHaveLength(0);
       expect(parseErrorDecorations(document("", inline), registry).find()).toHaveLength(1);
     });
@@ -47,7 +62,7 @@ describe("text value diagnostics", () => {
   it("updates diagnostics after correction and undo, without adding them to saved content", () => {
     let state = EditorState.create({ doc: document("bad", true), plugins: [history()] });
     const original = state.doc.toJSON();
-    state = state.apply(state.tr.insertText("mandatory", 2, 5));
+    state = state.apply(state.tr.insertText("{1, 1}", 2, 5));
     expect(parseErrorDecorations(state.doc, registry).find()).toHaveLength(0);
     expect(undo(state, tr => { state = state.apply(tr); })).toBe(true);
     expect(parseErrorDecorations(state.doc, registry).find()).toHaveLength(1);

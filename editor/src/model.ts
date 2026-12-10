@@ -1,11 +1,13 @@
-import { BlockKind, MarkKind, Registry, TEXT_BLOCK, applyMark } from "@rich-code/core";
-import type { AttrSpec, EditorContext, InsertOption } from "@rich-code/core";
+import { BlockKind, MarkKind, Registry, TEXT_BLOCK, applyMark, inlineSuffixPosition, layoutInlineProperties } from "@rich-code/core";
+import type { AttrSpec, EditorContext, InsertOption, InlineSuffixSpec } from "@rich-code/core";
 import type { Node as PMNode, Schema } from "prosemirror-model";
 import { NodeSelection, TextSelection } from "prosemirror-state";
 import type { Command } from "prosemirror-state";
+import { upgradeMultiplicityText } from "./multiplicity";
+import { PATH_NODE, pathLinks, pathSource, pathValue, registerPaths } from "./paths";
 import { TextValueBlock, InlineTextValue, TEXT_VALUE_NODE, INLINE_TEXT_VALUE_NODE, formatTextValue, textValueSource, unquoteText } from "./textValue";
 
-export interface Feature { name: string; kind: string; min: number; max: number | null; multiple: boolean | null; editor?: { widget: "checkbox" | "text-syntax"; label?: string; syntax?: string; inline?: boolean | null } | null }
+export interface Feature { name: string; kind: string; min: number; max: number | null; multiple: boolean | null; editor?: { widget: "checkbox" | "flag" | "text-syntax"; label?: string; syntax?: string; inline?: boolean | null; after?: string | null; command?: string | null } | null }
 export interface Concept { key: string; name: string; features: Feature[]; editor?: { label?: string | null; featureOrder?: string[] | null; syntax?: string | null } | null }
 export type Value =
   | { kind: "form"; concept: string; features: { name: string; value: Value }[] }
@@ -20,10 +22,18 @@ export function orderedFeatures(concept: Concept): Feature[] {
   return [...named.map(name => concept.features.find(feature => feature.name === name)!),
     ...concept.features.filter(feature => !named.includes(feature.name))];
 }
-export const checkboxFeatures = (concept: Concept) => orderedFeatures(concept).filter(f => f.editor?.widget === "checkbox");
+export const isBooleanProperty = (feature: Feature) => feature.editor?.widget === "checkbox" || feature.editor?.widget === "flag";
+export const checkboxFeatures = (concept: Concept) => orderedFeatures(concept).filter(isBooleanProperty);
 const markKey = (concept: string, feature: string) => nodeKey(`${concept}/${feature}`);
 const quote = (text: string) => `"${text.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
 const roleAttrs = { role: { default: null } };
+export function inlineSuffixes(concept: Concept): InlineSuffixSpec[] {
+  return concept.features.filter(f => f.editor?.inline && f.editor.after).map(feature => ({
+    node: INLINE_TEXT_VALUE_NODE, attributes: { role: feature.name }, label: feature.name,
+    afterMark: markKey(concept.key, feature.editor!.after!),
+  }));
+}
+
 
 export const isTextProperty = (feature: Feature) =>
   (feature.kind === "attribute" && !feature.multiple && !feature.editor) ||
@@ -37,7 +47,7 @@ class PropertyMark extends MarkKind {
   }
   appliesTo(kind: string) { return kind === nodeKey(this.concept.key); }
   toDOM(): [string, Record<string, string>, number] {
-    return ["span", { "data-mark-kind": this.name, "data-feature": this.title, class: "treep-property", title: this.title }, 0];
+    return ["span", { "data-mark-kind": this.name, "data-feature": this.title, class: this.feature.name === "name" ? "rce-code-identifier" : "treep-property", title: this.title }, 0];
   }
 }
 
@@ -91,6 +101,20 @@ export function insertTextProperty(concept: Concept, feature: Feature): Command 
       $from.parent.nodesBetween($from.parentOffset, $to.parentOffset, node => { if (!node.isText) textOnly = false; });
       if (!textOnly) return false;
     }
+    const suffix = parsed && feature.editor?.after
+      ? inlineSuffixPosition(owner.node, markKey(concept.key, feature.editor.after)) : null;
+    if (parsed && suffix !== null) {
+      if (dispatch) {
+        const text = inProse ? state.doc.textBetween(selection.from, selection.to, "") : "";
+        const value = schema.nodes[INLINE_TEXT_VALUE_NODE].create({ role: feature.name, syntax: feature.editor!.syntax }, text ? schema.text(text) : undefined);
+        const tr = state.tr;
+        if (inProse && !selection.empty) tr.delete(selection.from, selection.to);
+        const pos = tr.mapping.map(owner.pos + 1 + suffix);
+        tr.insert(pos, value).setSelection(TextSelection.create(tr.doc, pos + 1 + text.length));
+        dispatch(tr.scrollIntoView());
+      }
+      return true;
+    }
     if (inProse && !parsed) return applyMark(markKey(concept.key, feature.name))(state, dispatch, view);
     const attrs = { role: feature.name, syntax: feature.editor?.syntax };
     if (inProse && parsed) {
@@ -122,18 +146,36 @@ export function insertTextProperty(concept: Concept, feature: Feature): Command 
 class FormBlock extends BlockKind {
   readonly name: string;
   attrs: Record<string, AttrSpec> = { ...roleAttrs };
+  presentation = "code" as const;
   constructor(readonly concept: Concept) {
     super(); this.name = nodeKey(concept.key);
     this.title = concept.editor?.label ?? concept.name;
+    this.inlineSuffixes = inlineSuffixes(concept);
+    this.features = concept.features.map(feature => ({
+      kind: feature.kind as "attribute" | "reference" | "containment",
+      multiple: !!feature.multiple,
+      metadata: feature.name === "annotations",
+      children: (node: PMNode) => {
+        const values: PMNode[] = [];
+        node.forEach(child => {
+          if (child.attrs.role === feature.name) values.push(child);
+          else if (child.type.name === TEXT_BLOCK) child.forEach(inline => {
+            if (inline.attrs.role === feature.name) values.push(inline);
+          });
+        });
+        return values;
+      },
+    }));
     for (const feature of checkboxFeatures(concept))
       this.attrs[booleanPropertyKey(feature.name)] = {
         type: "boolean", default: null, label: feature.editor!.label ?? feature.name,
+        ...(feature.editor?.widget === "flag" ? { presentation: "chip" as const, toggleLabel: feature.editor.command ?? undefined } : {}),
       };
   }
   label(node: PMNode) { return { text: `${node.attrs.role ? `${node.attrs.role} · ` : ""}${this.concept.editor?.label ?? this.concept.name}` }; }
   defaultContent(schema: Schema) { return [schema.nodes[TEXT_BLOCK].create()]; }
   insertMenu(): InsertOption[] {
-    return orderedFeatures(this.concept).filter(f => f.editor?.widget !== "checkbox").map(feature => ({
+    return orderedFeatures(this.concept).filter(f => !isBooleanProperty(f)).map(feature => ({
       kind: feature.editor?.widget === "text-syntax" ? (feature.editor.inline ? INLINE_TEXT_VALUE_NODE : TEXT_VALUE_NODE) : feature.multiple ? "treep_list" : "treep_literal",
       title: `${feature.name} · ${isTextProperty(feature) ? "attribute" : feature.kind}${feature.multiple ? " list" : ""}`,
       attrs: { role: feature.name, ...(feature.editor?.widget === "text-syntax" ? { syntax: feature.editor.syntax } : {}) },
@@ -146,17 +188,33 @@ class FormBlock extends BlockKind {
 class LiteralBlock extends BlockKind {
   readonly name = "treep_literal";
   content = "inline*";
+  features = [{ kind: "attribute" as const }];
   attrs = { ...roleAttrs, stringValue: { default: true } };
   label(node: PMNode) { return { text: `${node.attrs.role ?? "value"} · ${node.attrs.stringValue ? "string" : "literal"}` }; }
   extract(node: PMNode) { return { source: node.attrs.stringValue ? quote(node.textContent) : node.textContent }; }
 }
 
 class ListBlock extends BlockKind {
+  presentation = "list" as const;
   readonly name = "treep_list";
   attrs = roleAttrs;
-  label(node: PMNode) { return { text: `${node.attrs.role ?? "values"} · list` }; }
+  label(node: PMNode) { return { text: `${node.attrs.role ?? "list"}` }; }
   defaultContent(schema: Schema) { return [schema.nodes[TEXT_BLOCK].create()]; }
-  insertMenu() { return [{ kind: "treep_literal", title: "Literal value" }]; }
+  insertMenu(node: PMNode, ctx: EditorContext): InsertOption[] {
+    const children: Record<string, string[]> = {
+      concepts: ["treep:concept"],
+      features: ["treep:attribute", "treep:containment", "treep:reference"],
+      superconcepts: ["treep:ref"],
+      bindings: ["treep:binding"],
+      body: ["treep:let", "treep:create-node", "treep:get-feature", "treep:set-feature", "treep:add-element", "treep:remove-element", "treep:ref", "treep:constant"],
+      annotations: ["treep:documentation", "editor:flag", "editor:checkbox", "editor:text-syntax", "editor:inline-value", "editor:feature-order", "editor:block-label"],
+    };
+    const options = (children[node.attrs.role] ?? []).flatMap(key => {
+      const kind = ctx.registry.blockKind(nodeKey(key));
+      return kind ? [{ kind: kind.name, title: kind.title ?? key }] : [];
+    });
+    return options.length ? options : [{ kind: "treep_literal", title: "Literal value" }];
+  }
   extract(node: PMNode) { return { list: node.textContent }; }
 }
 
@@ -164,6 +222,7 @@ export function createTreepEditor(snapshot: Snapshot) {
   if (snapshot.format !== "treep-rich-code-1") throw new Error("Unsupported Treep document format");
   const registry = new Registry().register(new LiteralBlock(), new ListBlock(), new TextValueBlock(), new InlineTextValue());
   const concepts = new Map(snapshot.concepts.map(concept => [concept.key, concept]));
+  registerPaths(registry);
   for (const concept of concepts.values()) {
     registry.registerBlock(new FormBlock(concept));
     for (const feature of orderedFeatures(concept).filter(f => f.kind === "attribute" && !f.multiple && !f.editor))
@@ -180,13 +239,15 @@ export function createTreepEditor(snapshot: Snapshot) {
         const field = value.features.find(feature => feature.name === name)?.value;
         return field?.kind === "literal" && field.source.startsWith('"') ? unquoteText(field.source) : null;
       };
-      const text = stringField("text") ?? "";
+      const rawText = stringField("text") ?? "";
+      const text = stringField("syntax") === "multiplicity" ? upgradeMultiplicityText(rawText) : rawText;
       return schema.nodes[TEXT_VALUE_NODE].create({ role, syntax: stringField("syntax"), target: stringField("target"),
         original: value.features.find(feature => feature.name === "original")?.value ?? null }, text ? schema.text(text) : undefined);
     }
     if (value.kind === "form" && concepts.get(value.concept)?.editor?.syntax)
       return textValue(value, concepts.get(value.concept)!.editor!.syntax!, role);
     if (value.kind === "literal") {
+      if (value.source.startsWith("~")) return pathValue(schema, value.source.slice(1), role);
       const stringValue = value.source.startsWith('"');
       const text = stringValue ? value.source.slice(1, -1).replace(/\\(.)/gs, "$1") : value.source;
       return schema.nodes.treep_literal.create({ role, stringValue }, text ? schema.text(text) : undefined);
@@ -199,7 +260,7 @@ export function createTreepEditor(snapshot: Snapshot) {
           return features.findIndex(f => f.name === a.name) - features.findIndex(f => f.name === b.name);
         }).map(feature => {
           const descriptor = concepts.get(value.concept)?.features.find(f => f.name === feature.name);
-          if (descriptor?.editor?.widget === "checkbox") {
+          if (descriptor && isBooleanProperty(descriptor)) {
             if (feature.value.kind !== "literal" || !/^#[tf]$/i.test(feature.value.source))
               throw new Error(`Checkbox property ${value.concept}.${feature.name} requires #t or #f`);
             attrs[booleanPropertyKey(feature.name)] = feature.value.source.toLowerCase() === "#t";
@@ -223,10 +284,11 @@ export function createTreepEditor(snapshot: Snapshot) {
     const content = children.filter((child): child is PMNode => child !== null);
     const type = value.kind === "list" ? schema.nodes.treep_list : schema.nodes[nodeKey(value.concept)];
     if (!type) throw new Error(`Unknown concept: ${value.kind === "form" && value.concept}`);
-    return type.create(attrs, content.length ? content : [schema.nodes[TEXT_BLOCK].create()]);
+    const node = type.create(attrs, content.length ? content : [schema.nodes[TEXT_BLOCK].create()]);
+    return value.kind === "form" ? layoutInlineProperties(node, inlineSuffixes(concepts.get(value.concept)!)) : node;
   }
-  const doc = schema.nodes.doc.create(null, snapshot.forms.length
-    ? snapshot.forms.map(value => fromValue(value)) : [schema.nodes[TEXT_BLOCK].create()]);
+  const doc = pathLinks(schema.nodes.doc.create(null, snapshot.forms.length
+    ? snapshot.forms.map(value => fromValue(value)) : [schema.nodes[TEXT_BLOCK].create()]), concepts);
   doc.check();
   return { registry, schema, doc, concepts, fromValue };
 }
@@ -250,6 +312,7 @@ export function treepSource(doc: PMNode, concepts: Map<string, Concept>) {
     return result;
   }
   function write(node: PMNode, depth: number): string {
+    if (node.type.name === PATH_NODE) return pathSource(node);
     if (node.type.name === TEXT_VALUE_NODE || node.type.name === INLINE_TEXT_VALUE_NODE) { editorOnly++; return textValueSource(node); }
     if (node.type.name === "treep_literal") {
       if (!node.attrs.stringValue && !node.textContent.trim()) throw new Error(`Empty literal: ${node.attrs.role ?? "value"}`);
@@ -269,7 +332,7 @@ export function treepSource(doc: PMNode, concepts: Map<string, Concept>) {
       const role = child.attrs.role as string | null;
       const feature = concept.features.find(f => f.name === role);
       if (!feature) throw new Error(`Assign ${child.type.name} to a feature of ${concept.name}`);
-      if (feature.editor?.widget === "checkbox") throw new Error(`Edit ${concept.name}.${role} using its owning block's checkbox`);
+      if (isBooleanProperty(feature)) throw new Error(`Edit ${concept.name}.${role} using its owning block's controls`);
       if (fields.has(role!)) throw new Error(`Duplicate feature ${concept.name}.${role}`);
       if (!!feature.multiple !== (child.type.name === "treep_list"))
         throw new Error(`${concept.name}.${role} ${feature.multiple ? "requires a list" : "requires a single value"}`);
@@ -320,7 +383,8 @@ export function upgradeBooleanLiterals(node: PMNode, concepts: Map<string, Conce
     } else children.push(upgraded);
   });
   if (concept && !children.length) children.push(node.type.schema.nodes[TEXT_BLOCK].create());
-  return node.type.create(attrs, children, node.marks);
+  const upgraded = node.type.create(attrs, children, node.marks);
+  return concept ? layoutInlineProperties(upgraded, inlineSuffixes(concept)) : upgraded;
 }
 
 /** Decode old documents without exposing legacy Boolean value blocks in the palette. */
@@ -333,7 +397,19 @@ export function readSavedDocument(json: unknown, schema: Schema, concepts: Map<s
       return { type: "treep_literal", attrs: { role: node.attrs.role ?? null, stringValue: false },
         content: [{ type: "text", text: node.attrs.value ? "#t" : "#f" }] };
     }
+    if (node.type === "treep_literal" && node.attrs?.stringValue === false && node.content?.every(child => (child as { type: string }).type === "text")) {
+      const text = (node.content as { text: string }[]).map(child => child.text).join("");
+      if (text.startsWith("~")) return { type: PATH_NODE, attrs: { role: node.attrs?.role ?? null },
+        content: text.length > 1 ? [{ type: "text", text: text.slice(1) }] : [] };
+    }
+    if ((node.type === TEXT_VALUE_NODE || node.type === INLINE_TEXT_VALUE_NODE) && node.attrs?.syntax === "multiplicity") {
+      const content = node.content as { type: string; text?: string }[] | undefined;
+      if (content?.every(child => child.type === "text")) {
+        const text = upgradeMultiplicityText(content.map(child => child.text ?? "").join(""));
+        return { ...node, content: text ? [{ type: "text", text }] : [] };
+      }
+    }
     return { ...node, ...(node.content ? { content: node.content.map(normalize) } : {}) };
   }
-  return upgradeBooleanLiterals(schema.nodeFromJSON(normalize(json)), concepts);
+  return pathLinks(upgradeBooleanLiterals(schema.nodeFromJSON(normalize(json)), concepts), concepts);
 }

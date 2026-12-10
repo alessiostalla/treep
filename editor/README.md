@@ -115,21 +115,22 @@ inherited `feature.multiplicity` containment:
 
 | Bounds | Editor text |
 | --- | --- |
-| `(0, 1)` | `optional` |
-| `(1, 1)` | `mandatory` |
-| `(0, nil)` | `multiple` |
+| `(0, 1)` | `?` |
+| `(1, 1)` | hidden (mandatory) |
+| `(0, nil)` | `*` |
+| `(1, nil)` | `+` |
 | `(m, n)` with finite `n` | `{m, n}` |
-| `(m, nil)` otherwise | `m+` |
+| `(m, nil)` otherwise | `{m, nil}` |
 
 Bounds must be nonnegative integers, with a finite maximum at least the minimum.
 The parser accepts surrounding whitespace, whitespace within braces, and
-arbitrary-sized integers without rounding. Keywords are lowercase. Empty text,
+arbitrary-sized integers without rounding. The old word spellings and `m+` remain readable for compatibility; saved legacy values are upgraded to the compact notation. Empty text,
 `nil`, `#f`, fractions, negative bounds, reversed ranges, trailing junk, and
 other forms are parse errors, shown with a red squiggly underline and a message on hover over the text. An omitted optional feature remains absent;
 an existing text value with empty content is an error. Delete the value block
 to remove an optional feature.
 
-Type directly in the multiplicity text block. Errors are shown on the block
+Type directly in the multiplicity span after the name. Errors are shown with a squiggly underline and hover message
 and in the source status; invalid text remains editable and is retained by
 **Save document**. Use `examples/multiplicity.treep` to try all display forms.
 
@@ -138,7 +139,7 @@ The document stores the exact text in a `treep_text_value` editor node.
 `text`, `target`, and the retained `original` source value. For example:
 
 ```text
-(editor:text-value syntax:"multiplicity" text:"optional"
+(editor:text-value syntax:"multiplicity" text:"?"
   target:"treep:multiplicity" original:(multiplicity min:0 max:1))
 ```
 
@@ -181,7 +182,7 @@ document content rather than a language feature.
 `lisp/src/annotations.lisp` owns the annotation concept and its separate
 `editor` language. `core-editor.treep` adds editor descriptions for bootstrapped
 core features without modifying the core definitions. It currently presents
-`feature.computed` as an owning-block checkbox, including on derived feature
+`feature.computed` as a true-only chip with a **Toggle computed** command, including on derived feature
 concepts. The core language itself has no dependency on this presentation.
 
 The snapshot exports `feature.editor = { widget: "checkbox", label: "…" }`.
@@ -245,11 +246,52 @@ messages, and updates after edits/undo. Treep's `TextValueBlock.parse` supplies
 its grammar, source retention, and export rules; the framework has no dependency
 on Treep concepts or syntax.
 
-Inline parsed properties such as multiplicity share the green attribute styling
-used by `name`. Select prose and choose **Mark as multiplicity**, just as you
+Inline parsed properties such as multiplicity use the framework’s plain span
+presentation and can be placed directly after a marked name. Select prose and choose **Mark as multiplicity**, just as you
 would use **Mark as name**. The insert menu and sidebar use the same commands:
 choose an attribute, then insert or mark its text without choosing a separate
 block type. With no selected prose, insertion puts the cursor in a new field,
 ready for typing. Existing single-valued parsed fields cannot be duplicated;
 invalid text remains editable and gets the framework's squiggly diagnostic.
 Multiplicity remains a containment in the Treep model.
+
+The code presentation uses framework-owned hover-only borders with fixed border
+widths and padding, avoiding hover layout shifts. `editor:flag` configures a
+true-only chip and its command; `editor:inline-value after:"name"` configures
+multiplicity as an unlabeled suffix after the name. **Ctrl+Enter** combines
+insertion and block commands, including from inside a suffix; **Toggle computed** supports undo.
+Mandatory multiplicity is hidden at rest; **Edit multiplicity** selects and reveals
+its retained text so it can be changed.
+
+List containers have no indentation, label, or border. Their names appear when
+hovering an element. Empty lists take no space; Ctrl+Enter on the owner offers
+child insertion directly into its lists, including empty ones.
+The Treep core model is unchanged.
+
+### Paths
+
+Path values are editable links showing `node:label` rather than `~node:label`.
+Click to edit their text; Ctrl/Cmd-click follows an unambiguous named definition
+in the current document. Unresolved paths remain editable and use the framework's
+unresolved-reference underline. Navigation never evaluates Treep code.
+
+Source export restores the `~` prefix. Save document retains typed paths and
+invalid edits; malformed paths show the standard parse diagnostic. Existing saved
+raw path literals are upgraded when opened, while strings beginning with `~`
+remain strings. Choose **Path** in the block palette to insert a new path value.
+
+### Default inline blocks
+
+The editor module supplies semantic feature descriptions to rich-code-editor.
+The shared editor renders a node inline when it has exactly one single-valued
+attribute or reference, or one single-valued containment whose current child
+renders inline. Treep's inherited `annotations` list is metadata for this count.
+For example, `create-node` containing a path or a compact `ref` renders on the
+same line; a larger contained expression expands it. This is presentation only:
+Treep values, rich document structure, prose, source export, and saved files are
+preserved.
+
+
+The tree example uses a `let` block with local `bindings` and a `body`. Ctrl+Enter
+on the owner offers insertion into both lists. Path links in the body follow
+lexical bindings, including shadowing; initializer links use the outer scope.

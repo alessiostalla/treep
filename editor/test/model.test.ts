@@ -124,7 +124,7 @@ describe("Treep reader, rich documents, and preserved editor source", () => {
   it("projects multiplicity syntax into editor-only text values and preserves the exact text", () => {
     const initial = read('(multiplicity min:0 max:1) (multiplicity min:1 max:1) (multiplicity min:0) (multiplicity min:2 max:5) (multiplicity min:3)');
     const editor = createTreepEditor(initial);
-    expect(Array.from({ length: editor.doc.childCount }, (_, i) => editor.doc.child(i).textContent)).toEqual(["optional", "mandatory", "multiple", "{2, 5}", "3+"]);
+    expect(Array.from({ length: editor.doc.childCount }, (_, i) => editor.doc.child(i).textContent)).toEqual(["?", "{1, 1}", "*", "{2, 5}", "{3, nil}"]);
     expect(editor.doc.firstChild!.type.name).toBe(TEXT_VALUE_NODE);
     expect(editor.doc.firstChild!.attrs.original).toEqual(initial.forms[0]);
     const edited = editor.doc.firstChild!.type.create(editor.doc.firstChild!.attrs, editor.schema.text(" { 2, 9 } "));
@@ -171,21 +171,21 @@ describe("Treep reader, rich documents, and preserved editor source", () => {
   it("flags invalid multiplicity text without losing it or replacing it with a valid value", () => {
     const editor = createTreepEditor(read('(attribute name:"item" multiplicity:(multiplicity min:0 max:1))'));
     const owner = editor.doc.firstChild!;
-    const value = owner.child(1).firstChild!;
+    const value = owner.child(0).lastChild!;
     expect(value.type.name).toBe(INLINE_TEXT_VALUE_NODE);
     expect(value.isInline).toBe(true);
     const invalid = value.type.create(value.attrs, editor.schema.text("sometimes"));
-    const changed = owner.type.create(owner.attrs, [owner.child(0), editor.schema.nodes.textBlock.create(null, invalid)]);
+    const changed = owner.type.create(owner.attrs, editor.schema.nodes.textBlock.create(null, [owner.child(0).firstChild!, invalid]));
     const doc = editor.schema.nodes.doc.create(null, changed);
     const restored = readSavedDocument(doc.toJSON(), editor.schema, editor.concepts);
-    expect(restored.firstChild!.child(1).textContent).toBe("sometimes");
+    expect(restored.firstChild!.child(0).lastChild!.textContent).toBe("sometimes");
     expect(textValueError("multiplicity", "sometimes")).not.toBe(null);
     expect(() => treepSource(restored, editor.concepts)).toThrow("Parse error");
     const malformed = createTreepEditor(read('(multiplicity min:3 max:2)'));
     expect(malformed.doc.firstChild!.textContent).toBe("{3, 2}");
     expect(() => treepSource(malformed.doc, malformed.concepts)).toThrow("Parse error");
     const valid = treepSource(editor.doc, editor.concepts);
-    expect(createTreepEditor(read(valid.source)).doc.firstChild!.child(1).textContent).toBe("optional");
+    expect(createTreepEditor(read(valid.source)).doc.firstChild!.child(0).lastChild!.textContent).toBe("?");
   });
   it("keeps prose in saved documents and leaves it out of source", () => {
     const { editor } = roundtrip('(binding name:"greeting" value:"hello")');

@@ -43,6 +43,7 @@ export function textValueError(syntax: string, text: string): string | null {
 export class TextValueBlock extends BlockKind {
   readonly name: string = TEXT_VALUE_NODE;
   title = "Editor text value";
+  presentation: "code" | "plain" = "code";
   content = "inline*";
   attrs = {
     role: { default: null }, syntax: { default: "multiplicity" },
@@ -63,8 +64,13 @@ export class TextValueBlock extends BlockKind {
 export class InlineTextValue extends TextValueBlock {
   readonly name = INLINE_TEXT_VALUE_NODE;
   inline = true;
-  chromeVisibleByDefault = true;
-  label(node: PMNode) { return { text: `${node.attrs.role ?? node.attrs.syntax}: ` }; }
+  presentation = "plain" as const;
+  labelVisible = false;
+  elide(node: PMNode) {
+    if (node.attrs.syntax !== "multiplicity") return false;
+    const parsed = parseMultiplicity(node.textContent);
+    return parsed.ok && parsed.value.min === 1n && parsed.value.max === 1n;
+  }
 }
 
 export function textValueSource(node: PMNode): string {

@@ -105,6 +105,11 @@
                    for annotation = (checkbox-annotation class (treep:feature-name slot))
                    for syntax = (checked-syntax-name (feature-editor-annotation class (treep:feature-name slot) 'text-syntax))
                    for inline = (feature-editor-annotation class (treep:feature-name slot) 'inline-value)
+                   for after = (when inline (inline-value-after inline))
+                   do (when (and after
+                                 (not (find after (persistent-features class)
+                                            :key #'treep:feature-name :test #'equal)))
+                        (error "Unknown inline placement target ~A" after))
                    do (when (and inline (not syntax))
                         (error "Inline value requires text syntax: ~A" (treep:feature-name slot)))
                    do (when (and annotation (or (multiple-p slot)
@@ -119,8 +124,9 @@
                                    "max" (cdr (bounds slot))
                                    "multiple" (multiple-p slot)
                                    "editor" (cond (syntax (object "widget" "text-syntax" "syntax" syntax
-                                                                  "inline" (not (null inline))))
-                                                  (annotation (object "widget" "checkbox"
+                                                                  "inline" (not (null inline)) "after" after))
+                                                  (annotation (object "widget" (if (typep annotation 'flag) "flag" "checkbox")
+                                                      "command" (when (typep annotation 'flag) (flag-command annotation))
                                                       "label" (or (checkbox-label annotation)
                                                                   (treep:feature-name slot)))))))))))
 
@@ -193,7 +199,9 @@
                                           :max (cdr (bounds slot))))))
                            (when annotation
                              (treep:set-feature feature "annotations"
-                                                (list (make-instance 'checkbox :label (checkbox-label annotation)))))
+                                                (list (if (typep annotation 'flag)
+                                                          (make-instance 'flag :label (checkbox-label annotation) :command (flag-command annotation))
+                                                          (make-instance 'checkbox :label (checkbox-label annotation))))))
                            feature)))))
          (language (make-instance 'treep:language :name "treep")))
     (loop for definition in (reverse (treep:concepts treep:*treep*))
@@ -227,6 +235,6 @@
                                               (append (treep:form-annotations feature)
                                                       (list (if (eq type 'text-syntax)
                                                                 (make-instance 'text-syntax :name (text-syntax-name annotation))
-                                                                (make-instance 'inline-value))))))))))
+                                                                (make-instance 'inline-value :after (inline-value-after annotation)))))))))))
     (treep:set-feature language "concepts" definitions)
     (snapshot (list language) (list treep:*treep* *editor-language*))))

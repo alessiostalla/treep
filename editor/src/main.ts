@@ -5,9 +5,10 @@ import { activeBlock, blockNodeViews, deleteActiveBlock, richCodeSetup, TEXT_BLO
 import { EditorState, Selection } from "prosemirror-state";
 import type { Command } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
-import { createTreepEditor, nodeKey, orderedFeatures, treepSource, readSavedDocument, isTextProperty, insertTextProperty } from "./model";
+import { createTreepEditor, nodeKey, orderedFeatures, treepSource, readSavedDocument, isTextProperty, insertTextProperty, isBooleanProperty } from "./model";
 import type { Snapshot } from "./model";
 import { TEXT_VALUE_NODE } from "./textValue";
+import { PATH_NODE, pathLinksPlugin } from "./paths";
 
 document.getElementById("app")!.innerHTML = `
   <header><div><span class="eyebrow">Treep / Rich Code Editor</span><h1>Code, as a document.</h1></div>
@@ -25,7 +26,7 @@ document.getElementById("app")!.innerHTML = `
     <button id="delete">Delete active block</button>
     <p class="hint">Type inside value blocks. Select prose and mark it as a property, or add nested code.
       Unmarked prose stays in the rich document.</p>
-    <p class="hint">Ctrl+Enter: insert menu<br>Ctrl+.: all blocks<br>Mod+Z: undo</p>
+    <p class="hint">Ctrl+Enter: insert &amp; commands<br>Ctrl+.: all blocks<br>Mod+Z: undo</p>
   </aside><section class="paper"><div class="paper-heading"><h2 id="title">Treep document</h2><span id="state">Loading…</span></div>
     <div id="editor"></div></section>
   <section class="source-panel"><h2 id="source-title">Treep source</h2><p class="hint">Preview updates as you edit. Editor-only text values are preserved; substitution before Treep processing is deferred.</p>
@@ -73,7 +74,7 @@ function refresh() {
   const parentConcept = container && conceptFor(container.node);
   const oldNewRole = newRole.value;
   newRole.replaceChildren(option("", container?.node.type.name === "treep_list" ? "List item" : "Unassigned"));
-  for (const feature of parentConcept ? orderedFeatures(parentConcept).filter(f => f.editor?.widget !== "checkbox") : []) newRole.appendChild(option(feature.name, `${feature.name} · ${isTextProperty(feature) ? "attribute" : feature.kind}`));
+  for (const feature of parentConcept ? orderedFeatures(parentConcept).filter(f => !isBooleanProperty(f)) : []) newRole.appendChild(option(feature.name, `${feature.name} · ${isTextProperty(feature) ? "attribute" : feature.kind}`));
   if ([...newRole.options].some(o => o.value === oldNewRole)) newRole.value = oldNewRole;
   const insertionFeature = parentConcept?.features.find(feature => feature.name === newRole.value);
   const textProperty = insertionFeature && isTextProperty(insertionFeature);
@@ -84,7 +85,7 @@ function refresh() {
   if (location) {
     const $pos = view.state.doc.resolve(location.pos);
     const owner = conceptFor($pos.parent) ?? parentConcept;
-    for (const feature of owner ? orderedFeatures(owner).filter(f => f.editor?.widget !== "checkbox") : []) role.appendChild(option(feature.name, feature.name));
+    for (const feature of owner ? orderedFeatures(owner).filter(f => !isBooleanProperty(f)) : []) role.appendChild(option(feature.name, feature.name));
     role.value = location.node.attrs.role ?? "";
   }
   role.disabled = !location;
@@ -125,11 +126,11 @@ function load(data: Snapshot, title: string, docJSON?: unknown) {
   view?.destroy(); $("editor").replaceChildren();
   editor = next; snapshot = data;
   view = new EditorView($("editor"), {
-    state: EditorState.create({ doc, plugins: richCodeSetup(editor.registry, { inlineCaret: false }) }),
+    state: EditorState.create({ doc, plugins: [...richCodeSetup(editor.registry, { inlineCaret: false }), pathLinksPlugin(editor.concepts)] }),
     nodeViews: blockNodeViews(editor.registry),
     dispatchTransaction(transaction) { view!.updateState(view!.state.apply(transaction)); refresh(); },
   });
-  kind.replaceChildren(option("treep_literal", "Literal / string"), option("treep_list", "List"));
+  kind.replaceChildren(option("treep_literal", "Literal / string"), option(PATH_NODE, "Path"), option("treep_list", "List"));
   for (const concept of editor.concepts.values()) {
     if (concept.key === "editor:text-value") continue;
     const item = option(concept.editor?.syntax ? TEXT_VALUE_NODE : nodeKey(concept.key), concept.editor?.label ?? concept.key);

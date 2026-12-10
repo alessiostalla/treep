@@ -30,8 +30,5 @@ textarea { width: 100%; min-height: 62vh; resize: vertical; font: 12px/1.65 ui-m
 
 .rce-block[data-block-kind="treep_text_value"] > .rce-block__content { font-family: ui-monospace, monospace; }
 
-.ProseMirror .rce-block[data-block-kind="treep_inline_text_value"] { margin: 0; padding: 0; border: 0; border-bottom: 2px solid #52784e; border-radius: 0; background: #e4eedc; box-shadow: none; }
-.ProseMirror .rce-block[data-block-kind="treep_inline_text_value"] > .rce-block__label { display: inline; margin: 0; padding: 0; background: transparent; color: #67805f; font-size: 10px; font-weight: normal; letter-spacing: normal; }
-.ProseMirror .rce-block[data-block-kind="treep_inline_text_value"] > .rce-block__content { font-family: inherit; border: 0; }
-.ProseMirror .rce-block[data-block-kind="treep_inline_text_value"]:has(.rce-parse-error) { border-bottom-color: transparent; }
-.ProseMirror .rce-block[data-block-kind="treep_inline_text_value"].rce-empty-parse-error { border-bottom-color: transparent; }
+[data-block-kind="treep_path"] { font-family: ui-monospace, monospace; }
+[data-block-kind="treep_path"] .rce-reference { color: #0b62d6; text-underline-offset: 3px; }
