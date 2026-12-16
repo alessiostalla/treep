@@ -12,14 +12,14 @@
   (binding name:"removed" value:(create-node concept:~node))
   (binding name:"leaf" value:(create-node concept:~node))
 ] body:[
-  (set-feature node:(ref path:~source) feature:(ref path:~node:label) value:"original")
-  (set-feature node:(ref path:~root) feature:(ref path:~node:label)
-    value:(get-feature node:(ref path:~source) feature:(ref path:~node:label)))
-  (set-feature node:(ref path:~source) feature:(ref path:~node:label) value:"changed")
+  (set-feature node:~source feature:~node:label value:"original")
+  (set-feature node:~root feature:~node:label
+    value:(get-feature node:~source feature:~node:label))
+  (set-feature node:~source feature:~node:label value:"changed")
 
-  (add-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~kept))
-  (add-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~removed))
-  (add-element node:(ref path:~kept) feature:(ref path:~node:children) value:(ref path:~leaf))
-  (remove-element node:(ref path:~root) feature:(ref path:~node:children) value:(ref path:~removed))
-  (ref path:~root)
+  (add-element node:~root feature:~node:children value:~kept)
+  (add-element node:~root feature:~node:children value:~removed)
+  (add-element node:~kept feature:~node:children value:~leaf)
+  (remove-element node:~root feature:~node:children value:~removed)
+  ~root
 ])

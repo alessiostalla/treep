@@ -1,4 +1,4 @@
-(language name:"treep")
+(language ref:~treep)
 
 (concept name:"constant" features:[
   (attribute name:"value")

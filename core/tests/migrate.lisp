@@ -4,7 +4,7 @@
   (load (make-string-input-stream "(define-language name:\"foo\" concepts:[
   (concept name:\"concept1\" features:[(attribute name:\"attr\") (containment name:\"cont\") (reference name:\"ref\")])
 ])
-(language name:\"foo\")
+(language ref:(ref path:~foo))
 (concept1 attr:\"abc\" cont:(concept1))")))
 
 (deftest test-migrate ()

@@ -1,9 +1,15 @@
 (in-package :treep)
 
-;; TODO macro
 (defconcept (reference-language "language") ()
-  ((name :initarg :name :accessor language-ref-name :feature-name "name" :kind :attribute))
+  ((ref :initarg :ref :reader language-ref :feature-name "ref" :kind :reference :type ref))
   (:language *treep*))
+
+(setf (slot-value (concept-definition (find-class 'reference-language)) 'features)
+      (list (make-instance 'reference :name "ref")))
+
+(defmethod form-filled ((form reference-language))
+  (let ((reference (language-ref form)))
+    (check-type reference ref)))
 
 (defclass system ()
   ((languages :accessor system-languages :initform nil :initarg :languages)
@@ -21,6 +27,17 @@
   ((name :initarg :name)
    (candidates :initarg :candidates)))
 
+(defun resolve-language-reference (form &optional (languages (known-languages)))
+  ;; Path lookup is per load; caching would retain languages from another system.
+  (let ((reference (language-ref form)))
+    (check-type reference ref)
+    (let* ((parts (when (ref-path reference) (path-components (ref-path reference))))
+           (target (or (ref-target reference)
+                       (when (= 1 (length parts)) (find-language (first parts) languages)))))
+      (unless (typep target 'language)
+        (error 'not-a-language :name (or (ref-target reference) parts) :candidates languages))
+      target)))
+
 (defun map-source-forms (function stream &optional (language *language*) (languages (known-languages)))
   (typecase stream
     (source-position-tracking-input-stream
@@ -30,8 +47,7 @@
              do (typecase form
                   (reference-language
                    (setf *language*
-                         (or (find-language (language-ref-name form) languages)
-                             (error 'not-a-language :name (language-ref-name form) :candidates languages))))
+                         (resolve-language-reference form languages)))
                   (language (push form languages)))
                 (funcall function form *language*))))
     (stream

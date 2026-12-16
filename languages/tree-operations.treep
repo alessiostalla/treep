@@ -1,4 +1,4 @@
-(language name:"treep")
+(language ref:~treep)
 
 (concept name:"create-node" features:[
   (containment name:"concept")

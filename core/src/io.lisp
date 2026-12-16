@@ -138,10 +138,19 @@
 	     (unless feature
 	       (error "Unknown feature ~S in ~S" name form))
 	     (set-feature form name
-			  (let ((mult (feature-multiplicity feature)))
-			    (if (or (null mult) (equal mult 1) (equal (cdr mult) 1))
-				(read-form stream language)
-				(read-list stream language #'read-form))))))))
+                  (flet ((read-value (stream language)
+                           (multiple-value-bind (value source-info) (read-form stream language)
+                             (when (and (or (reference? feature) (containment? feature)) (path-p value))
+                               (setf value (ref :path value))
+                               (when source-info
+                                 (setf (slot-value source-info 'end-line) (stream-line stream)
+                                       (slot-value source-info 'end-column) (stream-column stream))
+                                 (add-annotation! source-info value)))
+                             value)))
+                    (let ((mult (feature-multiplicity feature)))
+                      (if (or (null mult) (equal mult 1) (equal (cdr mult) 1))
+                          (read-value stream language)
+                          (read-list stream language #'read-value)))))))))
   (form-filled form))
 
 (defgeneric form-filled (form)
@@ -218,6 +227,17 @@
       (let ((computed (feature-computed f)))
         (and computed (not (eq computed 'treep:f))))))
 
+(defun write-feature-value (value feature stream language)
+  (write-form
+   (if (and (or (reference? feature) (containment? feature))
+            (eq (class-of value) (find-class 'ref))
+            (ref-path value)
+            (every (lambda (annotation) (typep annotation 'runtime-only-annotation))
+                   (form-annotations value)))
+       (ref-path value)
+       value)
+   stream language))
+
 (defun write-proper-form (form stream language)
   (dolist (a (form-annotations form))
     (unless (typep a 'runtime-only-annotation)
@@ -243,9 +263,9 @@
 		  (if first
 		      (setf first nil)
 		      (princ " " stream))
-		  (write-form v stream language))
+		  (write-feature-value v f stream language))
 		(princ "]" stream))
-	      (write-form v stream language))))))
+	      (write-feature-value v f stream language))))))
   (princ ")" stream))
 
 (defun write-concept-name (concept stream ref-language)

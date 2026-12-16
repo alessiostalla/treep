@@ -38,11 +38,22 @@ when ASDF processes the system definition:
 
 During ASDF `compile-op` and `load-op`, each file starts with the current
 `treep:*language*`. Top-level concept definitions extend that language. A
-`(language name:"...")` form selects a different registered language for
+`(language ref:~example)` form selects a different registered language for
 subsequent forms, so one file can extend several languages. The selection is
 local to that file; it does not change the caller's `*language*`. Language
 definitions register with `treep:*system*`, and ordinary forms become system
 roots. Plain `treep:load` remains a reader returning forms without installation.
+The selector’s `ref` resolves against available languages; it is a reference
+feature, rather than a string attribute. Bare paths are shorthand for `ref`
+objects in reference and containment features: `(language ref:~treep)` is equivalent to
+`(language ref:(ref path:~treep))`. The shorthand also works in reference and containment lists,
+such as `superconcepts:[~base]`. Paths in attributes and at the top level remain
+literal path values. The writer uses shorthand for path-backed refs in reference
+and containment features unless they have persistent annotations; annotated refs keep their
+explicit form. Runtime-only source-location annotations do not prevent shorthand.
+In expression containments, `node:~root` is equivalent to
+`node:(ref path:~root)`. To pass a literal path as an expression value, use
+`(constant value:~root)`.
 
 Associate a Lisp package with a language using an annotation:
 
@@ -51,7 +62,7 @@ Associate a Lisp package with a language using an annotation:
 (define-language name:"my-language" concepts:[
   (concept name:"node")
 ])
-(language name:"my-language")
+(language ref:~my-language)
 (concept name:"another-node")
 ```
 
@@ -68,7 +79,7 @@ defined earlier in the file. Installation allows redefinition, following
 need the definitions at compile or load time. Language-to-package installation
 also applies to explicit `treep:install` calls.
 
-Treep's own source files start with `(language name:"treep")`. The bootstrapped
+Treep's own source files start with `(language ref:~treep)`. The bootstrapped
 Treep language carries the `lisp-package` annotation selecting `TREEP`.
 
 Treep keeps its `treep` system name. A small independent `treep-asdf` system
@@ -156,7 +167,7 @@ after the copy leaves the root's label intact. The resulting tree is
   (binding name:"source" value:(create-node concept:~node))
   (binding name:"root" value:(create-node concept:~node))
 ] body:[
-  (set-feature node:(ref path:~root) feature:(ref path:~node:label) value:"example")
+  (set-feature node:~root feature:~node:label value:"example")
   (ref path:~root)
 ])
 ```
