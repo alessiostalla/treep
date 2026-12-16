@@ -12,6 +12,12 @@ If Lisp is a LISt Processor, Treep is a (syntax) TREE Processor. A dedicated hig
 
 While Treep itself has no symbols, being defined in terms of CLOS objects and metaobjects implies the use of symbols at some point. Treep solves this by using uninterned symbols until the code is compiled to Lisp. When that happens, a target package is designated (by the user, or automatically by the system): Treep will import all the relevant uninterned symbols into that package, thus making the objects and classes conveniently accessible from Lisp.
 
+Lisp `defconcept` declarations generate Treep features from named, non-internal
+CLOS slots, including inherited slots in declaration order. The metadata retains
+feature kinds, multiplicity bounds, computed flags, and Lisp slot mappings;
+subclass overrides use the effective slot declaration. Computed fields remain
+visible in the model and are omitted when writing instance data.
+
 ## Boolean values and absence
 
 Treep's Boolean literals are `#t` and `#f`. They read as `cl:t` and the

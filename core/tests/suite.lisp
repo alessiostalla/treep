@@ -1,6 +1,7 @@
 (in-package :treep/tests)
 
 (deftest run ()
+  (test-defconcept)
   (test-io)
   (test-annotations)
   (test-install-into-package)

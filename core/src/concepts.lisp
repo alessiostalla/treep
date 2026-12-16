@@ -86,12 +86,7 @@
 (defmethod concept-name ((c concept-definition))
   (name-of c))
 
-(eval-when (:compile-toplevel :load-toplevel :execute)
-  (defun slot-descriptor->feature (descr)
-    (declare (ignore descr))
-    nil)) ;; TODO
-
-(defmacro defconcept (name superclasses slots &rest options)
+(defmacro defconcept/internal (name superclasses slots &rest options)
   (destructuring-bind (name &optional (concept-name (string-downcase (symbol-name name))))
       (if (listp name) name (list name))
     (let* ((language-option (find :language options :key #'car))
@@ -101,12 +96,16 @@
 	 (setf (concept-definition (find-class ',name))
 	       (make-instance 'concept-definition
 			      :name ,concept-name
-			      :features ,(remove nil (mapcar #'slot-descriptor->feature slots))
 			      :implementation (find-class ',name)))
 	 ,@(when language-option
 	     `((add-concept ',name ,(cadr language-option))))))))
 
-(defconcept (language "define-language") (named)
+(defmacro defconcept (name superclasses slots &rest options)
+  `(progn
+     (defconcept/internal ,name ,superclasses ,slots ,@options)
+     (generate-concept-features (find-class ',(if (listp name) (car name) name)))))
+
+(defconcept/internal (language "define-language") (named)
   ((concepts :reader concepts :initform (list) :kind :containment :multiplicity (0) :feature-name "concepts")
    (concepts-map :reader concepts-map :initform (make-hash-table :test #'equal) :kind :internal :feature-name "concepts-map")
    (used-languages :accessor used-languages :initarg :used-languages :initform nil :kind :attribute :feature-name "used-languages")))
@@ -173,12 +172,12 @@
 
 ;; Features
 
-(defconcept multiplicity ()
+(defconcept/internal multiplicity ()
   ((min :initarg :min :accessor multiplicity-min :feature-name "min" :kind :attribute :initform 0)
    (max :initarg :max :accessor multiplicity-max :feature-name "max" :kind :attribute :initform nil))
   (:language *treep*))
   
-(defconcept feature (named)
+(defconcept/internal feature (named)
   ((multiplicity :initarg :multiplicity :accessor feature-multiplicity :initform (make-instance 'multiplicity :min 1 :max 1) :feature-name "multiplicity" :kind :containment)
    (computed :initarg :computed :accessor feature-computed :initform 'f :feature-name "computed" :kind :attribute :type boolean)
    (slot-name :accessor feature-slot-name :initarg :slot-name :initform nil :kind :internal :feature-name "slot-name"))
@@ -187,7 +186,7 @@
 (defmethod feature-name ((f feature))
   (name-of f))
 
-(defconcept ref ()
+(defconcept/internal ref ()
   ((path :initarg :path :accessor ref-path :initform nil :feature-name "path" :kind :attribute :type (or null path))
    (target :initarg :target :accessor ref-target :initform nil :kind :internal))
   (:language *treep*))
@@ -209,9 +208,9 @@
       (setf (ref-target ref) target))
     target))
 
-(defconcept attribute (feature) () (:language *treep*))
-(defconcept containment (feature) () (:language *treep*))
-(defconcept reference (feature) () (:language *treep*))
+(defconcept/internal attribute (feature) () (:language *treep*))
+(defconcept/internal containment (feature) () (:language *treep*))
+(defconcept/internal reference (feature) () (:language *treep*))
 
 (defmethod feature-kind ((feature feature))
   (error "No kind defined for feature of type ~A: ~S (~S)" (class-of feature) (feature-name feature) feature))
@@ -289,6 +288,40 @@
           (clear-parent old-value)
           (set-parent value))))
     value))
+
+(defun concept-feature-slots (class)
+  (unless (closer-mop:class-finalized-p class)
+    (closer-mop:finalize-inheritance class))
+  (let ((seen (make-hash-table :test #'eq))
+        (names nil))
+    (labels ((visit (current)
+               (when (and (typep current 'concept) (not (gethash current seen)))
+                 (setf (gethash current seen) t)
+                 (dolist (parent (closer-mop:class-direct-superclasses current)) (visit parent))
+                 (dolist (slot (closer-mop:class-direct-slots current))
+                   (let ((name (feature-name slot)))
+                     (when (and name (not (member name names :test #'equal)))
+                       (push name names)))))))
+      (visit class))
+    (loop for name in (nreverse names)
+          for slot = (lookup-feature name class)
+          unless (eq (feature-kind slot) :internal) collect slot)))
+
+(defun slot-definition->feature (slot)
+  (let* ((bounds (feature-multiplicity slot))
+         (min (typecase bounds (multiplicity (multiplicity-min bounds)) (cons (car bounds)) (t 1)))
+         (max (typecase bounds (multiplicity (multiplicity-max bounds)) (cons (cdr bounds)) (t bounds)))
+         (computed (feature-computed slot)))
+    (make-instance (ecase (feature-kind slot)
+                     (:attribute 'attribute) (:containment 'containment) (:reference 'reference))
+                   :name (feature-name slot)
+                   :slot-name (closer-mop:slot-definition-name slot)
+                   :computed (if (or (null computed) (eq computed 'f)) 'f t)
+                   :multiplicity (make-instance 'multiplicity :min min :max max))))
+
+(defun generate-concept-features (class)
+  (set-feature (concept-definition class) "features"
+               (mapcar #'slot-definition->feature (concept-feature-slots class))))
 
 (defun ensure-concept-implementation (concept)
   (or (concept-implementation concept)
@@ -379,16 +412,12 @@
 ;; Reflection
 
 (setf (concept-definition (find-class 'concept-definition))
-      (make-instance 'concept-definition
-		     :name "concept"
-		     :features (list
-				(make-instance 'attribute :name "name")
-				(make-instance 'containment :name "features" :multiplicity (make-instance 'multiplicity))
-				(make-instance 'reference :name "superconcepts" :multiplicity (make-instance 'multiplicity)))
-		     :implementation (find-class 'concept-definition)))
+      (make-instance 'concept-definition :name "concept"
+                     :implementation (find-class 'concept-definition)))
+
+;; These bootstrap definitions precede the feature classes and their accessors.
+(dolist (name '(language multiplicity feature ref attribute containment reference concept-definition))
+  (generate-concept-features (find-class name)))
 
 (add-concept 'concept-definition *treep*)
 (add-concept 'language *treep*)
-
-(setf (slot-value (concept-definition (find-class 'ref)) 'features)
-      (list (make-instance 'attribute :name "path")))

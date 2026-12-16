@@ -4,9 +4,6 @@
   ((ref :initarg :ref :reader language-ref :feature-name "ref" :kind :reference :type ref))
   (:language *treep*))
 
-(setf (slot-value (concept-definition (find-class 'reference-language)) 'features)
-      (list (make-instance 'reference :name "ref")))
-
 (defmethod form-filled ((form reference-language))
   (let ((reference (language-ref form)))
     (check-type reference ref)))

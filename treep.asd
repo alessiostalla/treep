@@ -33,6 +33,7 @@
   :components ((:module "core/tests"
                 :components
                 ((:file "packages")
+                 (:file "concepts")
 		 (:file "io")
 		 (:file "annotations")
 		 (:file "install")

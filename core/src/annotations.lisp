@@ -29,9 +29,6 @@
   ((name :initarg :name :reader lisp-package-name :feature-name "name" :kind :attribute :type string))
   (:language *treep*))
 
-(setf (slot-value (concept-definition (find-class 'lisp-package)) 'features)
-      (list (make-instance 'attribute :name "name")))
-
 (defun language-lisp-package (language)
   (let ((annotations (remove-if-not (lambda (annotation) (typep annotation 'lisp-package))
                                     (form-annotations language))))

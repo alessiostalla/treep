@@ -249,8 +249,11 @@
     (write-concept-name concept stream language)
     (do+
       (for f (in (features concept)))
-      (when (feature-transient? f)
-	(skip))
+      (when (or (feature-transient? f)
+                (equal (feature-name f) "annotations")
+                (let ((slot (resolve-feature f form)))
+                  (and slot (not (slot-boundp form (closer-mop:slot-definition-name slot))))))
+        (skip))
       (let ((v (get-feature form f)))
 	(when v
 	  (princ " " stream)
