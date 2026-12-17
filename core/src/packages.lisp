@@ -3,7 +3,7 @@
   (:shadow #:boolean #:documentation #:load)
   (:import-from :treep/asdf #:source-file)
   (:export #:boolean #:concept #:concept-definition #:concept-name #:concepts
-	   #:f #:features #:feature-name #:find-language #:form-annotations
+	   #:f #:features #:feature-name #:feature-slot-bound? #:find-language #:form-annotations
 	   #:get-feature #:evaluate
 	   #:install #:install-element #:install-into-package
 	   #:known-languages

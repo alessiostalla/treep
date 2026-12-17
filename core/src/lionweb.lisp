@@ -52,7 +52,6 @@
 (defun %direct-feature-slots (class)
   (remove-if (lambda (slot)
                (or (null (treep:feature-name slot))
-                   (eq (treep::feature-kind slot) :internal)
                    (treep::feature-transient? slot)))
              (closer-mop:class-direct-slots class)))
 

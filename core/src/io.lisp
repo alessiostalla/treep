@@ -223,7 +223,8 @@
     (t (write form :stream stream))))
 
 (defun feature-transient? (f)
-  (or (eq (feature-kind f) :internal)
+  (or (let ((transient (feature-transient f)))
+        (and transient (not (eq transient 'treep:f))))
       (let ((computed (feature-computed f)))
         (and computed (not (eq computed 'treep:f))))))
 
@@ -250,9 +251,7 @@
     (do+
       (for f (in (features concept)))
       (when (or (feature-transient? f)
-                (equal (feature-name f) "annotations")
-                (let ((slot (resolve-feature f form)))
-                  (and slot (not (slot-boundp form (closer-mop:slot-definition-name slot))))))
+                (not (feature-slot-bound? form f)))
         (skip))
       (let ((v (get-feature form f)))
 	(when v

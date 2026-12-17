@@ -20,8 +20,8 @@
 
 (defconcept transform (named)
   ((applies-to :initarg :applies-to :initform nil :feature-name "applies-to" :reader transform-applies-to :kind :reference :multiplicity (0))
-   (applicable :initarg :applicable :feature-name "applicable" :initform #'transform-not-applicable :reader transform-applicable :kind :internal :computed t)
-   (function :initarg :function :initform #'transform-not-implemented :feature-name "function" :accessor transform-function :kind :internal :computed t))
+   (applicable :initarg :applicable :feature-name "applicable" :initform #'transform-not-applicable :reader transform-applicable :transient t :computed t)
+   (function :initarg :function :initform #'transform-not-implemented :feature-name "function" :accessor transform-function :transient t :computed t))
   (:language *treep*))
 
 (defun transform-applicable? (tr n)
@@ -35,7 +35,7 @@
 
 (defconcept transform-combination (transform)
   ((transforms :initarg :transforms :initform nil :feature-name "transform" :accessor combination-transforms :kind :containment)
-   (function :initarg :function :initform #'apply-transform-combination :feature-name "function" :accessor transform-function :kind :internal))
+   (function :initarg :function :initform #'apply-transform-combination :feature-name "function" :accessor transform-function :transient t))
   (:language *treep*))
 
 (defvar *transforms* nil "Known transforms")

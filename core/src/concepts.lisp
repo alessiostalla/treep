@@ -11,6 +11,8 @@
   ((name :initarg :feature-name :initform nil :accessor feature-name)
    (kind :initarg :kind :initform :attribute :accessor feature-kind)
    (multiplicity :initarg :multiplicity :initform 1 :accessor feature-multiplicity)
+   (transient :initarg :transient :initform nil :accessor feature-transient
+              :documentation "Omit this feature from ordinary field serialization.")
    (computed :initarg :computed :initform nil :accessor feature-computed :documentation "If non-nil, it indicates a feature that is computed at runtime, and not saved to persistent storage")
    (definition :initarg :definition :reader feature-definition)))
 (defclass direct-concept-slot-definition (clutter::direct-slot-definition-with-attributes concept-slot-definition) ())
@@ -36,6 +38,7 @@
     (when (typep most-specific 'concept-slot-definition)
       (setf (feature-name result) (feature-name most-specific))
       (setf (feature-kind result) (feature-kind most-specific))
+      (setf (feature-transient result) (feature-transient most-specific))
       (setf (feature-computed result) (feature-computed most-specific))
       (setf (feature-multiplicity result) (feature-multiplicity most-specific))
       (when (slot-boundp most-specific 'definition)
@@ -45,8 +48,8 @@
 (defstruct container form slot)
 
 (defclass form (clutter:-with-attributes)
-  ((container :accessor form-container :initform nil :kind :internal :feature-name "container")
-   (annotations :accessor form-annotations :initform nil :kind :containment :multiplicity (0) :feature-name "annotations"))
+  ((container :accessor form-container :initform nil :transient t :feature-name "container")
+   (annotations :accessor form-annotations :initform nil :transient t :kind :containment :multiplicity (0) :feature-name "annotations"))
   (:metaclass concept))
 
 (defclass named (form)
@@ -74,7 +77,7 @@
   ((features :reader features :initarg :features :initform (list) :kind :containment :multiplicity (0) :feature-name "features")
    (superconcepts :reader concept-superconcepts  :initarg :superconcepts :initform (list) :kind :reference :multiplicity (0) :feature-name "superconcepts")
    ;; Used by the reader to instantiate the concept
-   (implementation :accessor concept-implementation :initarg :implementation :initform nil :kind :internal :feature-name "implementation"))
+   (implementation :accessor concept-implementation :initarg :implementation :initform nil :transient t :feature-name "implementation"))
   (:metaclass concept))
 
 (defun ensure-concept-definition (concept)
@@ -107,7 +110,7 @@
 
 (defconcept/internal (language "define-language") (named)
   ((concepts :reader concepts :initform (list) :kind :containment :multiplicity (0) :feature-name "concepts")
-   (concepts-map :reader concepts-map :initform (make-hash-table :test #'equal) :kind :internal :feature-name "concepts-map")
+   (concepts-map :reader concepts-map :initform (make-hash-table :test #'equal) :transient t :feature-name "concepts-map")
    (used-languages :accessor used-languages :initarg :used-languages :initform nil :kind :attribute :feature-name "used-languages")))
 
 (defun language-name (lang)
@@ -180,7 +183,8 @@
 (defconcept/internal feature (named)
   ((multiplicity :initarg :multiplicity :accessor feature-multiplicity :initform (make-instance 'multiplicity :min 1 :max 1) :feature-name "multiplicity" :kind :containment)
    (computed :initarg :computed :accessor feature-computed :initform 'f :feature-name "computed" :kind :attribute :type boolean)
-   (slot-name :accessor feature-slot-name :initarg :slot-name :initform nil :kind :internal :feature-name "slot-name"))
+   (transient :initarg :transient :accessor feature-transient :initform 'f :feature-name "transient" :kind :attribute :type boolean)
+   (slot-name :accessor feature-slot-name :initarg :slot-name :initform nil :transient t :feature-name "slot-name"))
   (:language *treep*))
 
 (defmethod feature-name ((f feature))
@@ -188,7 +192,7 @@
 
 (defconcept/internal ref ()
   ((path :initarg :path :accessor ref-path :initform nil :feature-name "path" :kind :attribute :type (or null path))
-   (target :initarg :target :accessor ref-target :initform nil :kind :internal))
+   (target :initarg :target :accessor ref-target :initform nil :transient t))
   (:language *treep*))
 
 (defun check-ref-path (reference)
@@ -253,6 +257,13 @@
 (defun reference? (feature)
   (eq (feature-kind feature) :reference))
 
+(defun feature-slot-bound? (form feature)
+  "Whether the Lisp slot implementing FEATURE is bound in FORM."
+  (let ((slot (resolve-feature feature form)))
+    (unless slot
+      (error "Unknown feature ~S in ~S" feature form))
+    (slot-boundp form (closer-mop:slot-definition-name slot))))
+
 (defun get-feature (form feature)
   (let ((the-feature (resolve-feature feature form)))
     (unless the-feature
@@ -304,8 +315,7 @@
                        (push name names)))))))
       (visit class))
     (loop for name in (nreverse names)
-          for slot = (lookup-feature name class)
-          unless (eq (feature-kind slot) :internal) collect slot)))
+          collect (lookup-feature name class))))
 
 (defun slot-definition->feature (slot)
   (let* ((bounds (feature-multiplicity slot))
@@ -316,6 +326,7 @@
                      (:attribute 'attribute) (:containment 'containment) (:reference 'reference))
                    :name (feature-name slot)
                    :slot-name (closer-mop:slot-definition-name slot)
+                   :transient (if (or (null (feature-transient slot)) (eq (feature-transient slot) 'f)) 'f t)
                    :computed (if (or (null computed) (eq computed 'f)) 'f t)
                    :multiplicity (make-instance 'multiplicity :min min :max max))))
 
@@ -376,6 +387,8 @@
    :class concept
    :definition feature
    :multiplicity (cons (multiplicity-min (feature-multiplicity feature)) (multiplicity-max (feature-multiplicity feature)))
+   :computed (feature-computed feature)
+   :transient (feature-transient feature)
    :kind (feature-kind feature)))
 
 (defun concept-of (form)

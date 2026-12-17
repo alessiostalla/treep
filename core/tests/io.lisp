@@ -104,7 +104,8 @@
     (is (eq second (treep::resolve-language-reference form (list second))))
     (is (null (treep::ref-target (treep::language-ref form))))
     (is (eq first (treep::resolve-language-reference copy (list first))))
-    (is (typep (first (features (treep::concept-of form))) 'treep::reference))
+    (is (typep (find "ref" (features (treep::concept-of form)) :key #'feature-name :test #'equal)
+               'treep::reference))
     (is (eq first (treep::resolve-language-reference
                    (make-instance 'treep::reference-language :ref (treep::ref :target first)) nil)))
     (signals (treep::not-a-language)
@@ -197,9 +198,12 @@
   (let ((lang (read-form (make-string-input-stream "(define-language name:\"foo\" concepts:[
   (concept name:\"concept1\" features:[(attribute name:\"feature-1\") (containment name:\"feature-2\") (reference name:\"feature-3\")])
 ])"))))
-    (is (string= "(treep:concept name:\"concept1\" features:[(treep:attribute) (treep:containment) (treep:reference)])" ;; TODO features
-		 (with-output-to-string (s)
-		   (write-form (first (concepts lang)) s))))))
+    (let* ((concept (first (concepts lang)))
+           (source (with-output-to-string (stream) (write-form concept stream)))
+           (copy (read-form (make-string-input-stream source))))
+      (is (equal '("feature-1" "feature-2" "feature-3") (mapcar #'feature-name (features copy))))
+      (is (equal '(:attribute :containment :reference) (mapcar #'treep::feature-kind (features copy))))
+      (is (string= source (with-output-to-string (stream) (write-form copy stream)))))))
 
 (deftest reference-io ()
   (let* ((reference (read-form (make-string-input-stream "(ref path:~operation)")))

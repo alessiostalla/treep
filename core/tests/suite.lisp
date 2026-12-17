@@ -2,6 +2,7 @@
 
 (deftest run ()
   (test-defconcept)
+  (test-transient-features)
   (test-io)
   (test-annotations)
   (test-install-into-package)
